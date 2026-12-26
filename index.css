@@ -2,13 +2,79 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Tema scuro "notte neon": bagliore leggero sulle schede */
-.dark .shadow-soft,
-.dark .shadow-softer,
-.dark .shadow-card {
-  box-shadow: 0 0 0 1px rgba(120, 150, 255, 0.07), 0 10px 30px -14px rgba(34, 228, 240, 0.22);
+/* Palette: chiaro (blu) e scuro (blu marino, azzurro tenue, corallo) */
+:root {
+  --brand-50: 238 244 255;
+  --brand-100: 219 230 255;
+  --brand-200: 189 208 255;
+  --brand-300: 147 176 255;
+  --brand-400: 106 140 255;
+  --brand-500: 76 125 255;
+  --brand-600: 59 99 230;
+  --brand-700: 47 79 194;
+  --brand-800: 43 67 153;
+  --brand-900: 36 58 122;
+  --brand-950: 20 31 77;
+  --chart-cyan: #22e4f0;
+  --chart-green: #34f0b0;
+  --chart-blue: #4c7dff;
+  --chart-violet: #a58bff;
+  --chart-amber: #ffb86b;
+  --chart-rose: #ff6b8a;
+  --chart-ring: #7aa2ff;
+  --chart-bar-a: #4c7dff;
+  --chart-bar-b: #2a3ab8;
+  --chart-hot-a: #34f0b0;
+  --chart-hot-b: #22e4f0;
+  --chart-hot-c: #4c7dff;
+  --chart-cat-1: #22e4f0;
+  --chart-cat-2: #a58bff;
+  --chart-cat-3: #ffb86b;
+  --chart-cat-4: #34f0b0;
+  --chart-cat-5: #4c7dff;
+  --chart-cat-6: #ff6b8a;
+  --chart-tick: #9aa8e0;
+  --chart-glow: 0 0 10px rgba(34, 228, 240, 0.4);
 }
 
-.dark .neon-chart .recharts-area-curve {
-  filter: drop-shadow(0 0 6px rgba(52, 240, 176, 0.65));
+.dark {
+  --brand-50: 255 241 238;
+  --brand-100: 255 225 218;
+  --brand-200: 255 196 183;
+  --brand-300: 255 160 140;
+  --brand-400: 255 134 107;
+  --brand-500: 255 107 74;
+  --brand-600: 255 107 74;
+  --brand-700: 255 132 104;
+  --brand-800: 168 58 36;
+  --brand-900: 122 43 28;
+  --brand-950: 61 23 16;
+  --chart-cyan: #bfddeb;
+  --chart-green: #bfddeb;
+  --chart-blue: #ff6b4a;
+  --chart-violet: #7fb6cf;
+  --chart-amber: #ffb199;
+  --chart-rose: #ff6b4a;
+  --chart-ring: #7fb6cf;
+  --chart-bar-a: #bfddeb;
+  --chart-bar-b: #8fbfd6;
+  --chart-hot-a: #ff8468;
+  --chart-hot-b: #ff6b4a;
+  --chart-hot-c: #e8553a;
+  --chart-cat-1: #ff6b4a;
+  --chart-cat-2: #bfddeb;
+  --chart-cat-3: #7fb6cf;
+  --chart-cat-4: #ffb199;
+  --chart-cat-5: #5c8aa8;
+  --chart-cat-6: #e8f4f9;
+  --chart-tick: #a6bfdb;
+  --chart-glow: none;
+}
+
+/* Sul corallo il testo è blu marino: il bianco si leggerebbe male */
+.dark .bg-brand-500.text-white,
+.dark .bg-brand-600.text-white,
+.dark .bg-brand-500 .text-white,
+.dark .bg-brand-600 .text-white {
+  color: #0f1f3d;
 }

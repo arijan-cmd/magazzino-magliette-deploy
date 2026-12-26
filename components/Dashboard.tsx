@@ -358,27 +358,27 @@ export default function Dashboard({ products, sales, movements, isAdmin, onReset
             <AreaChart data={chartData}>
               <defs>
                 <linearGradient id="colorIncasso" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#22e4f0" stopOpacity={0.45} />
-                  <stop offset="95%" stopColor="#22e4f0" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--chart-cyan)" stopOpacity={0.45} />
+                  <stop offset="95%" stopColor="var(--chart-cyan)" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#9aa8e0' }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 11, fill: '#9aa8e0' }} axisLine={false} tickLine={false} width={40} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--chart-tick)' }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: 'var(--chart-tick)' }} axisLine={false} tickLine={false} width={40} />
               <Tooltip
                 formatter={(value) => formatCurrency(Number(value) || 0)}
                 contentStyle={{
                   borderRadius: 12,
-                  border: isDark ? '1px solid #2d3aa6' : '1px solid #e2e8f0',
+                  border: isDark ? '1px solid #2b3f68' : '1px solid #e2e8f0',
                   fontSize: 12,
                   boxShadow: '0 4px 16px -4px rgba(15,23,42,0.12)',
-                  background: isDark ? '#0d1360' : '#ffffff',
+                  background: isDark ? '#18294d' : '#ffffff',
                   color: isDark ? '#f1f5f9' : '#0f172a',
                 }}
                 labelStyle={{ color: isDark ? '#f1f5f9' : '#0f172a' }}
                 itemStyle={{ color: isDark ? '#f1f5f9' : '#0f172a' }}
               />
-              <Area type="monotone" dataKey="incasso" stroke="#22e4f0" fill="url(#colorIncasso)" strokeWidth={2.5} />
+              <Area type="monotone" dataKey="incasso" stroke="var(--chart-cyan)" fill="url(#colorIncasso)" strokeWidth={2.5} />
             </AreaChart>
           </ResponsiveContainer>
         </div>

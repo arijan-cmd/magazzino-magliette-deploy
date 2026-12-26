@@ -33,15 +33,16 @@ const PERIODS: { value: Period; label: string }[] = [
   { value: 'all', label: 'Sempre' },
 ];
 
+// I colori dei grafici stanno in index.css: cambiano tra tema chiaro e scuro
 const NEON = {
-  cyan: '#22e4f0',
-  green: '#34f0b0',
-  blue: '#4c7dff',
-  violet: '#a58bff',
-  amber: '#ffb86b',
-  rose: '#ff6b8a',
+  cyan: 'var(--chart-cyan)',
+  green: 'var(--chart-green)',
+  blue: 'var(--chart-blue)',
+  violet: 'var(--chart-violet)',
+  amber: 'var(--chart-amber)',
+  rose: 'var(--chart-rose)',
 };
-const CATEGORY_COLORS = [NEON.cyan, NEON.violet, NEON.amber, NEON.green, NEON.blue, NEON.rose];
+const CATEGORY_COLORS = [1, 2, 3, 4, 5, 6].map((n) => `var(--chart-cat-${n})`);
 
 const COLOR_SWATCH: Record<string, string> = {
   nero: '#15151c',
@@ -101,12 +102,12 @@ function titleCase(s: string) {
 
 
 function tooltipStyles(isDark: boolean) {
-  const text = isDark ? '#e8ecff' : '#0f172a';
+  const text = isDark ? '#e8f4f9' : '#0f172a';
   return {
     contentStyle: {
       borderRadius: 12,
-      border: isDark ? '1px solid #2d3aa6' : '1px solid #e2e8f0',
-      background: isDark ? '#0d1360' : '#ffffff',
+      border: isDark ? '1px solid #2b3f68' : '1px solid #e2e8f0',
+      background: isDark ? '#18294d' : '#ffffff',
       color: text,
       fontSize: 12,
     },
@@ -196,8 +197,8 @@ function BarRow({ label, value, max, swatch }: { label: string; value: number; m
       </div>
       <div className="h-2.5 rounded-full bg-slate-100 dark:bg-night-700/60 overflow-hidden">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-brand-500 to-neon-cyan"
-          style={{ width: `${max > 0 ? Math.max(3, (value / max) * 100) : 0}%`, boxShadow: '0 0 10px rgba(34,228,240,0.4)' }}
+          className="h-full rounded-full bg-gradient-to-r from-brand-500 to-neon-cyan dark:to-brand-400"
+          style={{ width: `${max > 0 ? Math.max(3, (value / max) * 100) : 0}%`, boxShadow: 'var(--chart-glow)' }}
         />
       </div>
     </div>
@@ -213,16 +214,16 @@ function Histogram({ data, id, height = 190, unit = 'Vendite' }: { data: { label
         <BarChart data={data} margin={{ top: 18, right: 4, left: 4, bottom: 0 }}>
           <defs>
             <linearGradient id={`${id}-base`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#4c7dff" />
-              <stop offset="100%" stopColor="#2a3ab8" />
+              <stop offset="0%" stopColor="var(--chart-bar-a)" />
+              <stop offset="100%" stopColor="var(--chart-bar-b)" />
             </linearGradient>
             <linearGradient id={`${id}-hot`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#34f0b0" />
-              <stop offset="55%" stopColor="#22e4f0" />
-              <stop offset="100%" stopColor="#4c7dff" />
+              <stop offset="0%" stopColor="var(--chart-hot-a)" />
+              <stop offset="55%" stopColor="var(--chart-hot-b)" />
+              <stop offset="100%" stopColor="var(--chart-hot-c)" />
             </linearGradient>
           </defs>
-          <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#9aa8e0' }} axisLine={false} tickLine={false} interval={0} />
+          <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--chart-tick)' }} axisLine={false} tickLine={false} interval={0} />
           <YAxis hide domain={[0, 'dataMax']} />
           <Tooltip
             cursor={{ fill: 'rgba(120,150,255,0.10)' }}
@@ -233,7 +234,7 @@ function Histogram({ data, id, height = 190, unit = 'Vendite' }: { data: { label
             {data.map((d, i) => (
               <Cell key={i} fill={`url(#${id}-${max > 0 && d.value === max ? 'hot' : 'base'})`} />
             ))}
-            <LabelList dataKey="value" position="top" style={{ fontSize: 12, fontWeight: 700, fill: isDark ? '#e8ecff' : '#334155' }} />
+            <LabelList dataKey="value" position="top" style={{ fontSize: 12, fontWeight: 700, fill: isDark ? '#e8f4f9' : '#334155' }} />
           </Bar>
         </BarChart>
       </ResponsiveContainer>
@@ -381,7 +382,7 @@ export default function StatsView({ sales, products, movements }: StatsViewProps
   const chip = (active: boolean) =>
     `px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-bold transition ${
       active
-        ? 'bg-gradient-to-r from-neon-cyan to-brand-500 text-night-950 shadow-card'
+        ? 'bg-gradient-to-r from-neon-cyan to-brand-500 dark:bg-none dark:bg-brand-500 text-night-950 shadow-card'
         : 'text-slate-500 dark:text-night-300 hover:bg-slate-100 dark:hover:bg-night-700/50'
     }`;
 
@@ -440,17 +441,17 @@ export default function StatsView({ sales, products, movements }: StatsViewProps
                   <AreaChart data={stats.series} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                     <defs>
                       <linearGradient id="stArea" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#34f0b0" stopOpacity={0.45} />
-                        <stop offset="95%" stopColor="#22e4f0" stopOpacity={0} />
+                        <stop offset="5%" stopColor="var(--chart-green)" stopOpacity={0.45} />
+                        <stop offset="95%" stopColor="var(--chart-cyan)" stopOpacity={0} />
                       </linearGradient>
                       <linearGradient id="stLine" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stopColor="#4c7dff" />
-                        <stop offset="100%" stopColor="#34f0b0" />
+                        <stop offset="0%" stopColor="var(--chart-blue)" />
+                        <stop offset="100%" stopColor="var(--chart-green)" />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#9aa8e0' }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={24} />
-                    <YAxis tick={{ fontSize: 11, fill: '#9aa8e0' }} axisLine={false} tickLine={false} width={44} tickFormatter={(v) => `${v}€`} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--chart-tick)' }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={24} />
+                    <YAxis tick={{ fontSize: 11, fill: 'var(--chart-tick)' }} axisLine={false} tickLine={false} width={44} tickFormatter={(v) => `${v}€`} />
                     <Tooltip
                       {...tooltipStyles(isDark)}
                       formatter={(v) => [formatCurrency(Number(v)), 'Incassi']}
@@ -465,7 +466,7 @@ export default function StatsView({ sales, products, movements }: StatsViewProps
               <div className="grid grid-cols-2 gap-x-3 gap-y-5">
                 <Ring value={stats.rings.receipts} color={NEON.green} label="Scontrini emessi" sub={stats.rings.receiptsSub} />
                 <Ring value={stats.rings.card} color={NEON.cyan} label="Pagati con carta" />
-                <Ring value={stats.rings.sold} color="#7aa2ff" label="Prodotti venduti" sub={stats.rings.soldSub} />
+                <Ring value={stats.rings.sold} color="var(--chart-ring)" label="Prodotti venduti" sub={stats.rings.soldSub} />
                 <Ring value={stats.rings.cancels} color={NEON.rose} label="Vendite stornate" sub={stats.rings.cancelsSub} />
               </div>
             </Card>
