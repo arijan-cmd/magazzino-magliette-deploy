@@ -218,7 +218,7 @@ function LoginForm() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full bg-slate-900 dark:bg-[#ff6b4a] hover:bg-slate-800 dark:hover:bg-[#ff8468] active:scale-[0.99] text-white dark:text-[#0f1f3d] font-bold py-2.5 rounded-xl text-sm shadow-card transition-all duration-150 disabled:opacity-50 disabled:active:scale-100"
+            className="w-full bg-[#ff6b4a] hover:bg-[#ff8468] active:scale-[0.99] text-[#0f1f3d] font-bold py-2.5 rounded-xl text-sm shadow-card transition-all duration-150 disabled:opacity-50 disabled:active:scale-100"
           >
             {submitting ? 'Attendere...' : mode === 'login' ? 'Accedi' : 'Crea account'}
           </button>
@@ -311,14 +311,14 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-night-950 flex flex-col md:flex-row transition-colors duration-200">
       {/* Sidebar desktop/tablet landscape */}
-      <aside className="hidden md:flex md:w-64 bg-[#0a1630] text-white md:flex-col shrink-0 md:h-screen md:sticky md:top-0 dark:border-r dark:border-night-950/60">
-        <div className="p-5 flex items-center gap-3 border-b border-white/10">
+      <aside className="hidden md:flex md:w-64 bg-[#bfddeb] dark:bg-[#0a1630] text-slate-900 dark:text-white md:flex-col shrink-0 md:h-screen md:sticky md:top-0 dark:border-r dark:border-night-950/60">
+        <div className="p-5 flex items-center gap-3 border-b border-slate-900/10 dark:border-white/10">
           <div className="w-9 h-9 rounded-xl overflow-hidden shrink-0 shadow-[0_0_16px_rgba(191,221,235,0.35)]">
             <img src="/icon-192-v4.png" alt={APP_NAME} className="w-full h-full object-cover" />
           </div>
           <div className="min-w-0">
             <h1 className="font-extrabold text-sm tracking-tight truncate">{APP_NAME}</h1>
-            <p className="text-[10px] font-bold text-night-300 uppercase tracking-wide">Gestione prodotti</p>
+            <p className="text-[10px] font-bold text-slate-600 dark:text-night-300 uppercase tracking-wide">Gestione prodotti</p>
           </div>
         </div>
 
@@ -332,8 +332,8 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
                 onClick={() => onViewChange(item.view)}
                 className={`flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-bold whitespace-nowrap transition-all duration-150 relative rounded-xl ${
                   active
-                    ? 'bg-[#ff6b4a] text-[#0f1f3d]'
-                    : 'text-night-300 hover:bg-white/10 hover:text-white'
+                    ? 'bg-slate-900 text-white dark:bg-[#ff6b4a] dark:text-[#0f1f3d]'
+                    : 'text-slate-700 hover:bg-white/50 hover:text-slate-900 dark:text-night-300 dark:hover:bg-white/10 dark:hover:text-white'
                 }`}
               >
                 <Icon size={16} />
@@ -348,24 +348,24 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
           })}
         </nav>
 
-        <div className="flex items-center gap-2 p-3 mx-3 mb-3 rounded-xl bg-white/5 border border-white/10">
+        <div className="flex items-center gap-2 p-3 mx-3 mb-3 rounded-xl bg-white/50 dark:bg-white/5 border border-slate-900/10 dark:border-white/10">
           <div className="w-8 h-8 rounded-full bg-brand-500 flex items-center justify-center text-[11px] font-extrabold shrink-0">
             {getInitials(user.displayName) || 'U'}
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold truncate">{user.displayName}</p>
-            <p className="text-[10px] font-semibold text-night-300 uppercase tracking-wide">
+            <p className="text-[10px] font-semibold text-slate-600 dark:text-night-300 uppercase tracking-wide">
               {ROLE_LABELS[user.role]}
             </p>
           </div>
           <ThemeToggle
             theme={theme}
             onToggle={toggleTheme}
-            className="p-1.5 text-night-300 hover:text-white hover:bg-white/10 rounded-lg transition shrink-0"
+            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white/60 dark:text-night-300 dark:hover:text-white dark:hover:bg-white/10 rounded-lg transition shrink-0"
           />
           <button
             onClick={() => signOut(auth)}
-            className="p-1.5 text-night-300 hover:text-white hover:bg-white/10 rounded-lg transition shrink-0"
+            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white/60 dark:text-night-300 dark:hover:text-white dark:hover:bg-white/10 rounded-lg transition shrink-0"
             title="Esci"
           >
             <SignOut size={15} />

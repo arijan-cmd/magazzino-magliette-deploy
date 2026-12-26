@@ -102,11 +102,11 @@ function titleCase(s: string) {
 
 
 function tooltipStyles(isDark: boolean) {
-  const text = isDark ? '#e8f4f9' : '#0f172a';
+  const text = isDark ? '#e8f4f9' : '#0f1f3d';
   return {
     contentStyle: {
       borderRadius: 12,
-      border: isDark ? '1px solid #2b3f68' : '1px solid #e2e8f0',
+      border: isDark ? '1px solid #2b3f68' : '1px solid #c9dfea',
       background: isDark ? '#18294d' : '#ffffff',
       color: text,
       fontSize: 12,
@@ -197,7 +197,7 @@ function BarRow({ label, value, max, swatch }: { label: string; value: number; m
       </div>
       <div className="h-2.5 rounded-full bg-slate-100 dark:bg-night-700/60 overflow-hidden">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-brand-500 to-neon-cyan dark:to-brand-400"
+          className="h-full rounded-full bg-gradient-to-r from-brand-500 to-brand-400"
           style={{ width: `${max > 0 ? Math.max(3, (value / max) * 100) : 0}%`, boxShadow: 'var(--chart-glow)' }}
         />
       </div>
@@ -234,7 +234,7 @@ function Histogram({ data, id, height = 190, unit = 'Vendite' }: { data: { label
             {data.map((d, i) => (
               <Cell key={i} fill={`url(#${id}-${max > 0 && d.value === max ? 'hot' : 'base'})`} />
             ))}
-            <LabelList dataKey="value" position="top" style={{ fontSize: 12, fontWeight: 700, fill: isDark ? '#e8f4f9' : '#334155' }} />
+            <LabelList dataKey="value" position="top" style={{ fontSize: 12, fontWeight: 700, fill: isDark ? '#e8f4f9' : '#0f1f3d' }} />
           </Bar>
         </BarChart>
       </ResponsiveContainer>
@@ -382,7 +382,7 @@ export default function StatsView({ sales, products, movements }: StatsViewProps
   const chip = (active: boolean) =>
     `px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-bold transition ${
       active
-        ? 'bg-gradient-to-r from-neon-cyan to-brand-500 dark:bg-none dark:bg-brand-500 text-night-950 shadow-card'
+        ? 'bg-brand-500 text-night-950 shadow-card'
         : 'text-slate-500 dark:text-night-300 hover:bg-slate-100 dark:hover:bg-night-700/50'
     }`;
 

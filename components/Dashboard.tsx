@@ -369,14 +369,14 @@ export default function Dashboard({ products, sales, movements, isAdmin, onReset
                 formatter={(value) => formatCurrency(Number(value) || 0)}
                 contentStyle={{
                   borderRadius: 12,
-                  border: isDark ? '1px solid #2b3f68' : '1px solid #e2e8f0',
+                  border: isDark ? '1px solid #2b3f68' : '1px solid #c9dfea',
                   fontSize: 12,
                   boxShadow: '0 4px 16px -4px rgba(15,23,42,0.12)',
                   background: isDark ? '#18294d' : '#ffffff',
-                  color: isDark ? '#f1f5f9' : '#0f172a',
+                  color: isDark ? '#f1f5f9' : '#0f1f3d',
                 }}
-                labelStyle={{ color: isDark ? '#f1f5f9' : '#0f172a' }}
-                itemStyle={{ color: isDark ? '#f1f5f9' : '#0f172a' }}
+                labelStyle={{ color: isDark ? '#f1f5f9' : '#0f1f3d' }}
+                itemStyle={{ color: isDark ? '#f1f5f9' : '#0f1f3d' }}
               />
               <Area type="monotone" dataKey="incasso" stroke="var(--chart-cyan)" fill="url(#colorIncasso)" strokeWidth={2.5} />
             </AreaChart>

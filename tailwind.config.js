@@ -33,6 +33,20 @@ export default {
           900: '#18294d',
           950: '#0f1f3d',
         },
+        // Tema chiaro: al posto del grigio, azzurro tenue e blu marino
+        slate: {
+          50: '#eff6f9',
+          100: '#e3f0f6',
+          200: '#c9dfea',
+          300: '#a3c4d6',
+          400: '#5f7397',
+          500: '#4c608a',
+          600: '#384b72',
+          700: '#24365c',
+          800: '#172a4e',
+          900: '#0f1f3d',
+          950: '#0a1630',
+        },
         neon: { cyan: '#22e4f0', green: '#34f0b0', violet: '#a58bff', amber: '#ffb86b', rose: '#ff6b8a' },
       },
       boxShadow: {
