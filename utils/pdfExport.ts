@@ -139,12 +139,18 @@ function text(doc: jsPDF, value: string, x: number, y: number, size: number, col
   doc.text(value, x, y, { align });
 }
 
+// Nome del negozio scritto nell'intestazione dei PDF.
+let reportShopName = 'T-Shirt Shop';
+export function setReportShopName(name: string): void {
+  reportShopName = name;
+}
+
 // Intestazione blu con riga corallo; restituisce la posizione da cui continuare
 function drawHeader(doc: jsPDF, title: string, subtitle: string): number {
   const width = doc.internal.pageSize.getWidth();
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
-  const lines: string[] = doc.splitTextToSize(`T-Shirt Shop · ${subtitle}`, width - MARGIN * 2);
+  const lines: string[] = doc.splitTextToSize(`${reportShopName} · ${subtitle}`, width - MARGIN * 2);
   const height = 26 + lines.length * 4.4;
   doc.setFillColor(...NAVY);
   doc.rect(0, 0, width, height, 'F');

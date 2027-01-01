@@ -26,7 +26,36 @@ app.get('/', (_req, res) => {
   res.status(200).json({ status: 'ok', service: 'magazzino-magliette-email-service' });
 });
 
-app.post('/api/send-sale-mail', async (req, res) => {
+// Solo chi ha fatto l'accesso all'app ed è stato approvato può inviare email ed emettere scontrini.
+// Il token viene controllato da Firestore leggendo il profilo dell'utente: se non è valido la lettura fallisce.
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'bachatashop-claude';
+
+const requireActiveUser: express.RequestHandler = async (req, res, next) => {
+  const deny = (status: number, message: string) => res.status(status).json({ success: false, message });
+  const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/.exec(req.headers.authorization || '')?.[1];
+  if (!token) return void deny(401, 'Accesso richiesto: ricarica la pagina e riprova.');
+
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')) as { user_id?: unknown };
+    const uid = payload.user_id;
+    if (typeof uid !== 'string' || !/^[\w-]{1,128}$/.test(uid)) return void deny(401, 'Accesso non valido.');
+
+    const profile = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${uid}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!profile.ok) return void deny(401, 'Accesso non valido o scaduto: ricarica la pagina e riprova.');
+
+    const data = (await profile.json()) as { fields?: { status?: { stringValue?: string } } };
+    if ((data.fields?.status?.stringValue ?? 'active') !== 'active') return void deny(403, 'Account non abilitato.');
+    next();
+  } catch (error) {
+    console.error("[Accesso] Impossibile verificare l'utente:", error);
+    deny(503, "Non riesco a verificare l'accesso. Riprova tra poco.");
+  }
+};
+
+app.post('/api/send-sale-mail', requireActiveUser, async (req, res) => {
   const { product, sale } = req.body;
 
   if (!product || !sale) {
@@ -118,6 +147,7 @@ app.post('/api/send-sale-mail', async (req, res) => {
               </tr>
               <tr><td class="label" style="padding-top:20px;">Data e ora</td><td class="value" style="padding-top:20px;">${formattedDate}</td></tr>
               <tr><td class="label">Venditore</td><td class="value">${sale.userName || 'N.D.'}</td></tr>
+              <tr><td class="label">Negozio</td><td class="value">${sale.shopName || 'Alvares Shop'}</td></tr>
             </table>
           </div>
           <div class="footer">Generato automaticamente da T-Shirt Shop</div>
@@ -135,7 +165,7 @@ app.post('/api/send-sale-mail', async (req, res) => {
       body: JSON.stringify({
         from: emailFrom,
         to: [emailTo],
-        subject: `Nuova vendita: ${product.name} - €${Number(sale.totalPrice).toFixed(2)}`,
+        subject: `Nuova vendita (${sale.shopName || 'Alvares Shop'}): ${product.name} - €${Number(sale.totalPrice).toFixed(2)}`,
         html: htmlContent,
       }),
     });
@@ -161,7 +191,7 @@ type ReceiptResult = { success: true; test: boolean; numeroDocumento?: string; s
 const emittedBySale = new Map<string, ReceiptResult>();
 const inFlightBySale = new Map<string, Promise<ReceiptResult>>();
 
-app.post('/api/emit-receipt', async (req, res) => {
+app.post('/api/emit-receipt', requireActiveUser, async (req, res) => {
   const { product, sale, saleId } = req.body;
 
   if (!product || !sale) {

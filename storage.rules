@@ -5,19 +5,36 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function isAdmin() {
-      return isSignedIn() &&
-        firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
-        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    function me() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
     }
 
-    // --- immagini prodotto: lettura staff+, scrittura solo admin ---
+    // Admin del negozio indicato, oppure proprietario (admin senza negozio).
+    function isShopAdmin(shop) {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+        me().role == 'admin' &&
+        me().get('status', 'active') == 'active' &&
+        (me().get('shopId', null) == null || me().get('shopId', null) == shop);
+    }
+
+    function isValidImage() {
+      return request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+    }
+
+    // --- immagini prodotto di Alvares Shop ---
     match /products/{productId}/{fileName} {
       allow read: if isSignedIn();
-      allow write: if isAdmin() &&
-        request.resource.size < 5 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*');
-      allow delete: if isAdmin();
+      allow create, update: if isShopAdmin('alvares') && isValidImage();
+      allow delete: if isShopAdmin('alvares');
+    }
+
+    // --- immagini prodotto degli altri negozi ---
+    match /shops/{shopId}/products/{productId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isShopAdmin(shopId) && isValidImage();
+      allow delete: if isShopAdmin(shopId);
     }
 
     match /{allPaths=**} {

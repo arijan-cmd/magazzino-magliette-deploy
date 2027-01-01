@@ -18,27 +18,37 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function getUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
     }
 
-    function isAdmin() {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        getUserData().role == 'admin';
+    function me() {
+      return get(userPath()).data;
     }
 
-    function isStaff() {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        getUserData().role in ['staff', 'admin'];
+    // Utente approvato. Gli account creati prima dell'approvazione non hanno "status": sono attivi.
+    function isActiveUser() {
+      return isSignedIn() && exists(userPath()) &&
+        me().get('status', 'active') == 'active' &&
+        me().role in ['admin', 'staff', 'venditore'];
     }
 
-    // Qualunque ruolo autenticato (admin, staff, venditore): lettura e gestione vendite
-    function isMember() {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        getUserData().role in ['admin', 'staff', 'venditore'];
+    // Proprietario: admin senza un negozio assegnato. Vede tutti i negozi e concede gli accessi.
+    function isOwner() {
+      return isActiveUser() && me().role == 'admin' && me().get('shopId', null) == null;
+    }
+
+    // Ognuno accede solo al proprio negozio; senza "shopId" è Alvares Shop (account già esistenti).
+    function inShop(shop) {
+      return isOwner() || (isActiveUser() && me().get('shopId', 'alvares') == shop);
+    }
+
+    function isShopAdmin(shop) {
+      return inShop(shop) && me().role == 'admin';
+    }
+
+    function isShopStaff(shop) {
+      return inShop(shop) && me().role in ['admin', 'staff'];
     }
 
     // --- meta/bootstrap: singleton usato per assegnare il ruolo admin al primo utente registrato ---
@@ -60,18 +70,34 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow create: if isSignedIn() && request.auth.uid == userId && isValidUser(incoming()) && (
-        incoming().role == 'venditore' ||
-        (incoming().role == 'admin' &&
-         get(/databases/$(database)/documents/meta/bootstrap).data.adminCreated == false)
-      );
-      allow update: if isAdmin() && isValidUser(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
+      allow read: if isSignedIn() && (request.auth.uid == userId || isOwner());
+      // Chi si registra resta in attesa e non può scegliersi né il negozio né il ruolo.
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidUser(incoming()) &&
+        !('shopId' in incoming()) &&
+        incoming().email == request.auth.token.get('email', '') && (
+          (incoming().role == 'venditore' && incoming().get('status', '') == 'pending') ||
+          (incoming().role == 'admin' &&
+           get(/databases/$(database)/documents/meta/bootstrap).data.adminCreated == false)
+        );
+      // Solo il proprietario assegna negozio, ruolo e stato (mai a se stesso, per non chiudersi fuori).
+      allow update: if isOwner() && request.auth.uid != userId && isValidUser(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'shopId', 'status']) &&
+        incoming().get('status', 'active') in ['pending', 'active', 'suspended', 'rejected'] &&
+        (!('shopId' in incoming()) || incoming().shopId is string);
       allow delete: if false;
     }
 
-    // --- products ---
+    // --- shops: i negozi oltre ad Alvares Shop ---
+    match /shops/{shopId} {
+      allow read: if inShop(shopId);
+      allow create, update: if isOwner() && shopId != 'alvares' &&
+        incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 60 &&
+        incoming().receipts is bool &&
+        incoming().createdAt is string;
+      allow delete: if false;
+    }
+
+    // --- controlli sui dati, uguali per tutti i negozi ---
     function isValidProduct(data) {
       return data.name is string && data.name.size() <= 200 &&
              data.sku is string && data.sku.size() <= 64 &&
@@ -90,25 +116,6 @@ service cloud.firestore {
              data.updatedAt is string;
     }
 
-    match /products/{productId} {
-      allow read: if isMember();
-      allow create: if isAdmin() && isValidProduct(incoming());
-      allow update: if isValidProduct(incoming()) && (
-        (isMember() && !isAdmin() &&
-         incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'variants', 'updatedAt'])) ||
-        isAdmin()
-      );
-      allow delete: if isAdmin();
-    }
-
-    // --- productSkus: lucchetto di unicità sullo SKU (id documento = sku normalizzato) ---
-    match /productSkus/{skuId} {
-      allow read: if isMember();
-      allow create: if isAdmin() && incoming().productId is string;
-      allow delete: if isAdmin();
-      allow update: if false;
-    }
-
     // --- blankGarments: magliette non stampate disponibili, gestione riservata all'admin ---
     function isValidBlankGarment(data) {
       return data.modello is string && data.modello.size() <= 200 &&
@@ -118,13 +125,6 @@ service cloud.firestore {
              data.quantity is int && data.quantity >= 0 &&
              data.createdAt is string &&
              data.updatedAt is string;
-    }
-
-    match /blankGarments/{garmentId} {
-      allow read: if isAdmin();
-      allow create: if isAdmin() && isValidBlankGarment(incoming());
-      allow update: if isAdmin() && isValidBlankGarment(incoming());
-      allow delete: if isAdmin();
     }
 
     // --- sales ---
@@ -141,17 +141,6 @@ service cloud.firestore {
              data.createdAt is string;
     }
 
-    match /sales/{saleId} {
-      allow read: if isMember();
-      allow create: if isMember() && isValidSale(incoming()) &&
-                    exists(/databases/$(database)/documents/products/$(incoming().productId));
-      // Solo lo stato dello scontrino puo' essere aggiornato dopo la creazione.
-      allow update: if isMember() &&
-        incoming().diff(existing()).affectedKeys().hasOnly(
-          ['receiptStatus', 'receiptNumber', 'receiptTest', 'receiptError', 'receiptUpdatedAt']);
-      allow delete: if isMember();
-    }
-
     // --- stockMovements: registro di audit, sola creazione, mai modificabile ---
     function isValidMovement(data) {
       return data.productId is string &&
@@ -164,17 +153,108 @@ service cloud.firestore {
              data.createdAt is string;
     }
 
+    // ===== Alvares Shop: i dati già esistenti =====
+    match /products/{productId} {
+      allow read: if inShop('alvares');
+      allow create: if isShopAdmin('alvares') && isValidProduct(incoming());
+      allow update: if isValidProduct(incoming()) && (
+        (inShop('alvares') &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'variants', 'updatedAt'])) ||
+        isShopAdmin('alvares')
+      );
+      allow delete: if isShopAdmin('alvares');
+    }
+
+    // --- productSkus: lucchetto di unicità sullo SKU (id documento = sku normalizzato) ---
+    match /productSkus/{skuId} {
+      allow read: if inShop('alvares');
+      allow create: if isShopAdmin('alvares') && incoming().productId is string;
+      allow delete: if isShopAdmin('alvares');
+      allow update: if false;
+    }
+
+    match /blankGarments/{garmentId} {
+      allow read: if isShopAdmin('alvares');
+      allow create: if isShopAdmin('alvares') && isValidBlankGarment(incoming());
+      allow update: if isShopAdmin('alvares') && isValidBlankGarment(incoming());
+      allow delete: if isShopAdmin('alvares');
+    }
+
+    match /sales/{saleId} {
+      allow read: if inShop('alvares');
+      allow create: if inShop('alvares') && isValidSale(incoming()) &&
+                    exists(/databases/$(database)/documents/products/$(incoming().productId));
+      // Solo lo stato dello scontrino puo' essere aggiornato dopo la creazione.
+      allow update: if inShop('alvares') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(
+          ['receiptStatus', 'receiptNumber', 'receiptTest', 'receiptError', 'receiptUpdatedAt']);
+      allow delete: if inShop('alvares');
+    }
+
     match /stockMovements/{movementId} {
-      allow read: if isMember();
+      allow read: if inShop('alvares');
       // Staff/admin: qualunque movimento (anche carico/scarico manuale).
       // Venditore: solo i movimenti generati da una vendita o dal suo storno.
       allow create: if isValidMovement(incoming()) && (
-        isStaff() || (isMember() && incoming().type in ['sale', 'sale-cancel'])
+        isShopStaff('alvares') || (inShop('alvares') && incoming().type in ['sale', 'sale-cancel'])
       );
       allow update: if false;
       // Registro di audit: la cancellazione è permessa solo all'admin,
       // per consentire un reset volontario dello storico dalla Dashboard.
-      allow delete: if isAdmin();
+      allow delete: if isShopAdmin('alvares');
+    }
+
+    // ===== Gli altri negozi =====
+    match /shops/{shopId} {
+      match /products/{productId} {
+        allow read: if inShop(shopId);
+        allow create: if isShopAdmin(shopId) && isValidProduct(incoming());
+        allow update: if isValidProduct(incoming()) && (
+          (inShop(shopId) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'variants', 'updatedAt'])) ||
+          isShopAdmin(shopId)
+        );
+        allow delete: if isShopAdmin(shopId);
+      }
+
+      // --- productSkus: lucchetto di unicità sullo SKU (id documento = sku normalizzato) ---
+      match /productSkus/{skuId} {
+        allow read: if inShop(shopId);
+        allow create: if isShopAdmin(shopId) && incoming().productId is string;
+        allow delete: if isShopAdmin(shopId);
+        allow update: if false;
+      }
+
+      match /blankGarments/{garmentId} {
+        allow read: if isShopAdmin(shopId);
+        allow create: if isShopAdmin(shopId) && isValidBlankGarment(incoming());
+        allow update: if isShopAdmin(shopId) && isValidBlankGarment(incoming());
+        allow delete: if isShopAdmin(shopId);
+      }
+
+      match /sales/{saleId} {
+        allow read: if inShop(shopId);
+        allow create: if inShop(shopId) && isValidSale(incoming()) &&
+                      exists(/databases/$(database)/documents/shops/$(shopId)/products/$(incoming().productId));
+        // Solo lo stato dello scontrino puo' essere aggiornato dopo la creazione.
+        allow update: if inShop(shopId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(
+            ['receiptStatus', 'receiptNumber', 'receiptTest', 'receiptError', 'receiptUpdatedAt']);
+        allow delete: if inShop(shopId);
+      }
+
+      match /stockMovements/{movementId} {
+        allow read: if inShop(shopId);
+        // Staff/admin: qualunque movimento (anche carico/scarico manuale).
+        // Venditore: solo i movimenti generati da una vendita o dal suo storno.
+        allow create: if isValidMovement(incoming()) && (
+          isShopStaff(shopId) || (inShop(shopId) && incoming().type in ['sale', 'sale-cancel'])
+        );
+        allow update: if false;
+        // Registro di audit: la cancellazione è permessa solo all'admin,
+        // per consentire un reset volontario dello storico dalla Dashboard.
+        allow delete: if isShopAdmin(shopId);
+      }
     }
   }
 }

@@ -26,7 +26,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   venditore: 'Venditore',
 };
 
-export const NAV_ITEMS: { view: ViewType; label: string; roles?: UserRole[] }[] = [
+export const NAV_ITEMS: { view: ViewType; label: string; short?: string; roles?: UserRole[]; ownerOnly?: boolean }[] = [
   { view: ViewType.DASHBOARD, label: 'Dashboard' },
   { view: ViewType.INVENTORY, label: 'Prodotti' },
   { view: ViewType.BLANK_STOCK, label: 'Magazzino', roles: ['admin'] },
@@ -34,7 +34,7 @@ export const NAV_ITEMS: { view: ViewType; label: string; roles?: UserRole[] }[] 
   { view: ViewType.POS, label: 'Vendite' },
   { view: ViewType.REPORTS, label: 'Report' },
   { view: ViewType.STATS, label: 'Statistiche', roles: ['admin'] },
-  { view: ViewType.USERS, label: 'Utenti', roles: ['admin'] },
+  { view: ViewType.USERS, label: 'Utenti e accessi', short: 'Accessi', ownerOnly: true },
 ];
 
 export function formatCurrency(value: number): string {

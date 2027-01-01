@@ -18,13 +18,18 @@ import {
   Users,
   SignOut,
   Warning,
+  CaretDown,
+  Check,
+  Storefront,
+  Plus,
   Sun,
   Moon,
   Icon,
 } from '@phosphor-icons/react';
 import { auth } from '../services/firebase';
 import { APP_NAME, NAV_ITEMS, ROLE_LABELS } from '../constants';
-import { AppUser, ViewType } from '../types';
+import { AppUser, Shop, ViewType } from '../types';
+import { setRegistrationName } from '../utils/shops';
 import { applyTheme, getCurrentTheme, Theme } from '../utils/theme';
 
 interface LayoutProps {
@@ -33,7 +38,87 @@ interface LayoutProps {
   lowStockCount: number;
   activeView: ViewType;
   onViewChange: (view: ViewType) => void;
+  shops: Shop[];
+  shopId: string;
+  owner: boolean;
+  pendingCount: number;
+  onSelectShop: (shopId: string) => void;
+  onNewShop: () => void;
   children: React.ReactNode;
+}
+
+// Nome del negozio; per il proprietario è il pulsante per passare da un negozio all'altro.
+function ShopSwitcher({
+  shops,
+  shopId,
+  owner,
+  overview,
+  onSelectShop,
+  onNewShop,
+  onOverview,
+}: {
+  shops: Shop[];
+  shopId: string;
+  owner: boolean;
+  overview: boolean;
+  onSelectShop: (shopId: string) => void;
+  onNewShop: () => void;
+  onOverview: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const name = overview ? 'Tutti i negozi' : shops.find((s) => s.id === shopId)?.name ?? APP_NAME;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  if (!owner) {
+    return <p className="text-sm font-extrabold tracking-tight truncate text-slate-900 dark:text-white">{name}</p>;
+  }
+
+  const choose = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  const itemClass =
+    'w-full flex items-center gap-2 px-3 min-h-[44px] rounded-lg text-sm font-bold text-left text-slate-700 dark:text-night-200 hover:bg-slate-100 dark:hover:bg-night-800';
+
+  return (
+    <div className="relative min-w-0">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 max-w-full text-sm font-extrabold tracking-tight text-slate-900 dark:text-white"
+      >
+        <span className="truncate">{name}</span>
+        <CaretDown size={13} weight="bold" className="shrink-0" />
+      </button>
+      {open && (
+        <>
+          <button type="button" aria-label="Chiudi il menu" onClick={() => setOpen(false)} className="fixed inset-0 z-40 cursor-default" />
+          <div className="absolute left-0 top-full mt-2 z-50 w-60 max-h-[60vh] overflow-y-auto p-1.5 rounded-xl bg-white dark:bg-night-900 border border-slate-200 dark:border-night-700 shadow-soft">
+            {shops.map((s) => (
+              <button key={s.id} type="button" onClick={choose(() => onSelectShop(s.id))} className={itemClass}>
+                <span className="truncate flex-1">{s.name}</span>
+                {!overview && s.id === shopId && <Check size={15} weight="bold" className="shrink-0" />}
+              </button>
+            ))}
+            <div className="h-px bg-slate-200 dark:bg-night-700 my-1.5" />
+            <button type="button" onClick={choose(onOverview)} className={itemClass}>
+              <Storefront size={16} /> I miei negozi
+            </button>
+            <button type="button" onClick={choose(onNewShop)} className={`${itemClass} !text-[#c8452a] dark:!text-[#ff6b4a]`}>
+              <Plus size={16} weight="bold" /> Nuovo negozio
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function useTheme(): [Theme, () => void] {
@@ -79,6 +164,7 @@ function LoginForm() {
     setError(null);
     setGoogleSubmitting(true);
     try {
+      setRegistrationName('');
       await signInWithPopup(auth, new GoogleAuthProvider());
     } catch (err) {
       const code = (err as { code?: string }).code || '';
@@ -104,6 +190,7 @@ function LoginForm() {
       if (mode === 'login') {
         await signInWithEmailAndPassword(auth, email, password);
       } else {
+        setRegistrationName(displayName);
         const cred = await createUserWithEmailAndPassword(auth, email, password);
         if (displayName) {
           await updateProfile(cred.user, { displayName });
@@ -272,6 +359,7 @@ const NAV_ICONS: Record<ViewType, Icon> = {
   [ViewType.REPORTS]: FileText,
   [ViewType.STATS]: ChartLineUp,
   [ViewType.USERS]: Users,
+  [ViewType.SHOPS]: Storefront,
 };
 
 function getInitials(name: string) {
@@ -283,7 +371,20 @@ function getInitials(name: string) {
     .join('');
 }
 
-export default function Layout({ user, authLoading, lowStockCount, activeView, onViewChange, children }: LayoutProps) {
+export default function Layout({
+  user,
+  authLoading,
+  lowStockCount,
+  activeView,
+  onViewChange,
+  shops,
+  shopId,
+  owner,
+  pendingCount,
+  onSelectShop,
+  onNewShop,
+  children,
+}: LayoutProps) {
   const [theme, toggleTheme] = useTheme();
 
   if (authLoading) {
@@ -301,8 +402,25 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
     return <LoginForm />;
   }
 
-  const isAdmin = user.role === 'admin';
-  const visibleItems = NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(user.role));
+  const overview = owner && activeView === ViewType.SHOPS;
+  const visibleItems = overview
+    ? [
+        { view: ViewType.SHOPS, label: 'I miei negozi', short: 'Negozi' },
+        ...NAV_ITEMS.filter((item) => item.ownerOnly),
+      ]
+    : NAV_ITEMS.filter((item) => (item.ownerOnly ? owner : !item.roles || item.roles.includes(user.role)));
+  const roleName = owner ? 'Proprietario' : ROLE_LABELS[user.role];
+  const switcher = (
+    <ShopSwitcher
+      shops={shops}
+      shopId={shopId}
+      owner={owner}
+      overview={overview}
+      onSelectShop={onSelectShop}
+      onNewShop={onNewShop}
+      onOverview={() => onViewChange(ViewType.SHOPS)}
+    />
+  );
   const isNavActive = (view: ViewType) =>
     view === ViewType.INVENTORY
       ? activeView === ViewType.INVENTORY || activeView === ViewType.ADD_PRODUCT || activeView === ViewType.EDIT_PRODUCT
@@ -316,9 +434,9 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
           <div className="w-9 h-9 rounded-xl overflow-hidden shrink-0 shadow-[0_0_16px_rgba(191,221,235,0.35)]">
             <img src="/icon-192-v4.png" alt={APP_NAME} className="w-full h-full object-cover" />
           </div>
-          <div className="min-w-0">
-            <h1 className="font-extrabold text-sm tracking-tight truncate">{APP_NAME}</h1>
-            <p className="text-[10px] font-bold text-slate-600 dark:text-night-300 uppercase tracking-wide">Gestione prodotti</p>
+          <div className="min-w-0 flex-1">
+            {switcher}
+            <p className="text-[10px] font-bold text-slate-600 dark:text-night-300 uppercase tracking-wide">{APP_NAME}</p>
           </div>
         </div>
 
@@ -343,6 +461,11 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
                     <Warning size={10} /> {lowStockCount}
                   </span>
                 )}
+                {item.view === ViewType.USERS && pendingCount > 0 && (
+                  <span className="bg-red-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ml-auto">
+                    {pendingCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -355,7 +478,7 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold truncate">{user.displayName}</p>
             <p className="text-[10px] font-semibold text-slate-600 dark:text-night-300 uppercase tracking-wide">
-              {ROLE_LABELS[user.role]}
+              {roleName}
             </p>
           </div>
           <ThemeToggle
@@ -380,9 +503,9 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
             <img src="/icon-192-v4.png" alt={APP_NAME} className="w-full h-full object-cover" />
           </div>
           <div className="min-w-0">
-            <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate leading-tight">{APP_NAME}</p>
+            {switcher}
             <p className="text-[10px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide leading-tight">
-              {ROLE_LABELS[user.role]}
+              {roleName}
             </p>
           </div>
         </div>
@@ -423,8 +546,13 @@ export default function Layout({ user, authLoading, lowStockCount, activeView, o
                     {lowStockCount}
                   </span>
                 )}
+                {item.view === ViewType.USERS && pendingCount > 0 && (
+                  <span className="absolute -top-1 -right-1.5 min-w-[15px] h-[15px] px-[3px] flex items-center justify-center rounded-full bg-red-500 text-white text-[9px] font-extrabold leading-none">
+                    {pendingCount}
+                  </span>
+                )}
               </span>
-              <span className="text-[10px] font-bold tracking-tight">{item.label}</span>
+              <span className="text-[10px] font-bold tracking-tight">{item.short ?? item.label}</span>
             </button>
           );
         })}

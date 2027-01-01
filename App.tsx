@@ -26,8 +26,11 @@ import StockMovementsLog from './components/StockMovementsLog';
 import SaleForm from './components/SaleForm';
 import SalesLog from './components/SalesLog';
 import UsersSettings from './components/UsersSettings';
+import ShopsOverview from './components/ShopsOverview';
+import PendingScreen from './components/PendingScreen';
+import { MAIN_SHOP, isOwner, shopPath, takeRegistrationName, userShopId, userStatus } from './utils/shops';
 import BlankStockManager from './components/BlankStockManager';
-import { AppUser, BlankGarment, MovementType, PaymentMethod, Product, Sale, StockMovement, UserRole, ViewType } from './types';
+import { AppUser, BlankGarment, MovementType, PaymentMethod, Product, Sale, Shop, StockMovement, UserRole, UserStatus, ViewType } from './types';
 
 const EMAIL_API_URL = import.meta.env.VITE_EMAIL_API_URL || '/api/send-sale-mail';
 const RECEIPT_API_URL = import.meta.env.VITE_RECEIPT_API_URL || '/api/emit-receipt';
@@ -36,10 +39,30 @@ const RECEIPT_API_URL = import.meta.env.VITE_RECEIPT_API_URL || '/api/emit-recei
 const ReportsExport = lazy(() => import('./components/ReportsExport'));
 const StatsView = lazy(() => import('./components/StatsView'));
 
-function ReportsLoadingFallback() {
+interface PendingLink {
+  shopId: string;
+  sku: string;
+  variante: string | null;
+}
+
+// Indirizzo dell'etichetta QR aperto dal telefono: …?vendi=SKU&variante=Colore-Taglia (&negozio= per i nuovi negozi)
+function readPendingLink(): PendingLink | null {
+  const params = new URLSearchParams(window.location.search);
+  const sku = params.get('vendi');
+  if (!sku) return null;
+  return { shopId: params.get('negozio') || MAIN_SHOP.id, sku, variante: params.get('variante') };
+}
+
+// Il servizio email/scontrini accetta richieste solo da chi ha fatto l'accesso.
+async function serviceHeaders(): Promise<Record<string, string>> {
+  const token = await auth.currentUser?.getIdToken();
+  return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+}
+
+function ReportsLoadingFallback({ label = 'Caricamento report...' }: { label?: string }) {
   return (
     <div className="flex items-center justify-center py-16 text-sm font-semibold text-slate-400 dark:text-night-500">
-      Caricamento report...
+      {label}
     </div>
   );
 }
@@ -58,9 +81,11 @@ async function ensureUserProfile(fbUser: FirebaseUser): Promise<AppUser> {
     const profile: AppUser = {
       uid: fbUser.uid,
       email: fbUser.email || '',
-      displayName: fbUser.displayName || fbUser.email || 'Utente',
+      displayName: takeRegistrationName() || fbUser.displayName || fbUser.email || 'Utente',
       role,
       createdAt: new Date().toISOString(),
+      // Chi si registra resta in attesa finché il proprietario non lo assegna a un negozio.
+      status: adminAlreadyCreated ? 'pending' : 'active',
     };
     tx.set(userRef, profile);
     if (!adminAlreadyCreated) {
@@ -84,15 +109,32 @@ export default function App() {
   const [blankGarments, setBlankGarments] = useState<BlankGarment[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const isAdmin = user?.role === 'admin';
-  const canManageStock = user?.role === 'admin' || user?.role === 'staff';
+  const [selectedShopId, setSelectedShopId] = useState(MAIN_SHOP.id); // usato solo dal proprietario
+  const [otherShops, setOtherShops] = useState<Shop[]>([]);
+  const [loadedShopId, setLoadedShopId] = useState<string | null>(null); // negozio di cui sono arrivati i prodotti
+  const [pendingLink, setPendingLink] = useState<PendingLink | null>(readPendingLink);
+  const [newShopOpen, setNewShopOpen] = useState(false);
+
+  const active = !!user && userStatus(user) === 'active';
+  const owner = !!user && isOwner(user);
+  const shopId = !user || owner ? selectedShopId : userShopId(user);
+  const shops = [MAIN_SHOP, ...otherShops];
+  const currentShop = shops.find((s) => s.id === shopId);
+  const shopName = currentShop?.name ?? '';
+  const receiptsEnabled = currentShop?.receipts !== false;
+  const isAdmin = active && user?.role === 'admin';
+  const canManageStock = active && (user?.role === 'admin' || user?.role === 'staff');
+  const path = useCallback((name: string) => shopPath(shopId, name), [shopId]);
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
       setAuthLoading(false);
       return;
     }
+    let unsubProfile = () => {};
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      unsubProfile();
+      unsubProfile = () => {};
       if (!fbUser) {
         setUser(null);
         setAuthLoading(false);
@@ -100,7 +142,20 @@ export default function App() {
       }
       try {
         const profile = await ensureUserProfile(fbUser);
+        setSelectedShopId(MAIN_SHOP.id);
+        setEditingProduct(null);
+        setPendingSale(null);
+        // Il proprietario parte dalla pagina con tutti i negozi; gli altri entrano diretti nel loro.
+        setActiveView(isOwner(profile) && !readPendingLink() ? ViewType.SHOPS : ViewType.DASHBOARD);
         setUser(profile);
+        // Seguo il profilo: appena l'accesso viene concesso, spostato o tolto, l'app si aggiorna da sola.
+        unsubProfile = onSnapshot(
+          doc(db, 'users', fbUser.uid),
+          (snap) => {
+            if (snap.exists()) setUser({ ...(snap.data() as AppUser), uid: snap.id });
+          },
+          (err) => console.warn('[Auth] Profilo non aggiornabile:', err)
+        );
       } catch (err) {
         console.error('[Auth] Errore creazione profilo utente:', err);
         setUser(null);
@@ -108,7 +163,10 @@ export default function App() {
         setAuthLoading(false);
       }
     });
-    return unsub;
+    return () => {
+      unsubProfile();
+      unsub();
+    };
   }, []);
 
   // Il servizio scontrini su Render (piano gratuito) va in "sleep" dopo un po' di inattività e al primo uso
@@ -119,118 +177,151 @@ export default function App() {
     fetch(wakeUrl, { method: 'GET', mode: 'no-cors' }).catch(() => undefined);
   }, [user?.uid]);
 
+  const logListError = (name: string) => (err: unknown) => {
+    try {
+      handleFirestoreError(err, OperationType.LIST, name);
+    } catch {
+      /* logged */
+    }
+  };
+
+  // Elenco dei negozi: il proprietario li vede tutti, gli altri solo il proprio.
   useEffect(() => {
-    if (!user) {
-      setProducts([]);
-      setSales([]);
-      setMovements([]);
+    setOtherShops([]);
+    if (!active) return;
+    if (owner) {
+      return onSnapshot(
+        collection(db, 'shops'),
+        (snap) =>
+          setOtherShops(
+            snap.docs
+              .map((d) => ({ ...(d.data() as Shop), id: d.id }))
+              .filter((s) => s.id !== MAIN_SHOP.id)
+              .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          ),
+        logListError('shops')
+      );
+    }
+    if (shopId === MAIN_SHOP.id) return;
+    return onSnapshot(
+      doc(db, 'shops', shopId),
+      (snap) => setOtherShops(snap.exists() ? [{ ...(snap.data() as Shop), id: snap.id }] : []),
+      logListError('shops')
+    );
+  }, [user?.uid, active, owner, shopId]);
+
+  useEffect(() => {
+    if (!owner) {
       setUsers([]);
-      setBlankGarments([]);
       return;
     }
+    return onSnapshot(
+      collection(db, 'users'),
+      (snap) => setUsers(snap.docs.map((d) => ({ ...(d.data() as AppUser), uid: d.id }))),
+      logListError('users')
+    );
+  }, [user?.uid, owner]);
+
+  // Dati del negozio corrente: quando cambia, quelli precedenti spariscono subito.
+  useEffect(() => {
+    setProducts([]);
+    setSales([]);
+    setMovements([]);
+    setBlankGarments([]);
+    setLoadedShopId(null);
+    if (!active) return;
+
+    const newestFirst = (name: string) => query(collection(db, path(name)), orderBy('createdAt', 'desc'));
 
     const unsubProducts = onSnapshot(
-      query(collection(db, 'products'), orderBy('createdAt', 'desc')),
-      (snap) => setProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Product)),
+      newestFirst('products'),
+      (snap) => {
+        setProducts(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Product));
+        setLoadedShopId(shopId);
+      },
       (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'products');
-        } catch {
-          /* logged */
-        }
+        setLoadedShopId(shopId);
+        logListError(path('products'))(err);
       }
     );
-
     const unsubSales = onSnapshot(
-      query(collection(db, 'sales'), orderBy('createdAt', 'desc')),
+      newestFirst('sales'),
       (snap) => setSales(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Sale)),
-      (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'sales');
-        } catch {
-          /* logged */
-        }
-      }
+      logListError(path('sales'))
     );
-
     const unsubMovements = onSnapshot(
-      query(collection(db, 'stockMovements'), orderBy('createdAt', 'desc')),
+      newestFirst('stockMovements'),
       (snap) => setMovements(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as StockMovement)),
-      (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'stockMovements');
-        } catch {
-          /* logged */
-        }
-      }
+      logListError(path('stockMovements'))
     );
-
-    let unsubUsers = () => {};
-    if (isAdmin) {
-      unsubUsers = onSnapshot(
-        collection(db, 'users'),
-        (snap) => setUsers(snap.docs.map((d) => ({ uid: d.id, ...d.data() }) as AppUser)),
-        (err) => {
-          try {
-            handleFirestoreError(err, OperationType.LIST, 'users');
-          } catch {
-            /* logged */
-          }
-        }
-      );
-    } else {
-      setUsers([]);
-    }
-
-    let unsubBlankGarments = () => {};
-    if (isAdmin) {
-      unsubBlankGarments = onSnapshot(
-        query(collection(db, 'blankGarments'), orderBy('createdAt', 'desc')),
-        (snap) => setBlankGarments(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as BlankGarment)),
-        (err) => {
-          try {
-            handleFirestoreError(err, OperationType.LIST, 'blankGarments');
-          } catch {
-            /* logged */
-          }
-        }
-      );
-    } else {
-      setBlankGarments([]);
-    }
+    const unsubBlankGarments = isAdmin
+      ? onSnapshot(
+          newestFirst('blankGarments'),
+          (snap) => setBlankGarments(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as BlankGarment)),
+          logListError(path('blankGarments'))
+        )
+      : () => {};
 
     return () => {
       unsubProducts();
       unsubSales();
       unsubMovements();
-      unsubUsers();
       unsubBlankGarments();
     };
-  }, [user, isAdmin]);
+  }, [user?.uid, active, isAdmin, shopId, path]);
 
-  const deepLinkHandledRef = useRef(false);
+  const openShop = useCallback((id: string, view: ViewType = ViewType.DASHBOARD) => {
+    setSelectedShopId(id);
+    setEditingProduct(null);
+    setPendingSale(null);
+    setActionError(null);
+    setActiveView(view);
+  }, []);
+
+  // Etichetta aperta dal telefono (o di un altro negozio, letta con la pistola): vendita già compilata.
+  const scanCounterRef = useRef(0);
   useEffect(() => {
-    if (deepLinkHandledRef.current || products.length === 0) return;
-    deepLinkHandledRef.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const skuParam = params.get('vendi');
-    if (skuParam) {
-      const normalizedSku = skuParam.trim().toLowerCase();
-      const product = products.find((p) => p.sku.trim().toLowerCase() === normalizedSku);
-      if (product) {
-        const varianteParam = params.get('variante');
-        const variantKeyValid = varianteParam && product.variants[varianteParam] !== undefined ? varianteParam : null;
-        setPendingSale({ productId: product.id, variantKey: variantKeyValid });
-        setActiveView(ViewType.POS);
-      }
+    if (window.location.search.includes('vendi=')) {
       const url = new URL(window.location.href);
       url.search = '';
       window.history.replaceState(null, '', url.toString());
     }
-  }, [products]);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingLink || !active || loadedShopId !== shopId) return;
+    if (pendingLink.shopId !== shopId) {
+      if (owner && shops.some((s) => s.id === pendingLink.shopId)) {
+        openShop(pendingLink.shopId);
+      } else if (!owner) {
+        setActionError('Questa etichetta è di un altro negozio.');
+        setPendingLink(null);
+      }
+      return;
+    }
+    setPendingLink(null);
+    const wanted = pendingLink.sku.trim().toLowerCase();
+    const product = products.find((p) => p.sku.trim().toLowerCase() === wanted);
+    if (!product) {
+      setActionError(`Prodotto non trovato per il codice letto (${pendingLink.sku}).`);
+      return;
+    }
+    const target = pendingLink.variante?.trim().toLowerCase();
+    const variantKeyValue = target ? Object.keys(product.variants).find((k) => k.toLowerCase() === target) ?? null : null;
+    const available = variantKeyValue ? product.variants[variantKeyValue] || 0 : product.quantity;
+    if (available <= 0) {
+      setActionError(
+        `Esaurito: ${product.name}${variantKeyValue ? ` (${variantKeyValue.replace('-', ' / ')})` : ''} non è disponibile in magazzino.`
+      );
+      return;
+    }
+    setActionError(null);
+    scanCounterRef.current += 1;
+    setPendingSale({ productId: product.id, variantKey: variantKeyValue, scanNonce: scanCounterRef.current });
+    setActiveView(ViewType.POS);
+  }, [pendingLink, active, owner, loadedShopId, shopId, products, otherShops, openShop]);
 
   // Pistola lettore QR: il codice è l'indirizzo dell'etichetta (…?vendi=SKU&variante=Colore-Taglia) oppure il solo SKU
-  const scanCounterRef = useRef(0);
   const handleScan = useCallback(
     (candidates: string[]): boolean => {
       let missing: string | null = null;
@@ -238,10 +329,12 @@ export default function App() {
         const text = raw.trim();
         let skuText: string | null = null;
         let varianteText: string | null = null;
+        let negozioText: string | null = null;
         try {
           const params = new URL(text).searchParams;
           skuText = params.get('vendi');
           varianteText = params.get('variante');
+          negozioText = params.get('negozio');
         } catch {
           const m = text.match(/vendi=([^&]+)(?:&variante=(.+))?/i);
           if (m) {
@@ -252,29 +345,26 @@ export default function App() {
               skuText = m[1];
               varianteText = m[2] ?? null;
             }
+            negozioText = text.match(/negozio=([^&]+)/i)?.[1] ?? null;
           }
+        }
+        const labelShopId = skuText === null ? shopId : negozioText || MAIN_SHOP.id;
+        if (labelShopId !== shopId) {
+          if (!owner) {
+            setActionError('Questa etichetta è di un altro negozio.');
+            return true;
+          }
+          if (!shops.some((s) => s.id === labelShopId)) continue;
+          openShop(labelShopId);
+          setPendingLink({ shopId: labelShopId, sku: skuText as string, variante: varianteText });
+          return true;
         }
         if (skuText !== null) missing = skuText;
         const wanted = (skuText ?? text).trim().toLowerCase();
         const product = products.find((p) => p.sku.trim().toLowerCase() === wanted);
         if (!product) continue;
 
-        let variantKeyValue: string | null = null;
-        if (varianteText) {
-          const target = varianteText.trim().toLowerCase();
-          variantKeyValue = Object.keys(product.variants).find((k) => k.toLowerCase() === target) ?? null;
-        }
-        const available = variantKeyValue ? product.variants[variantKeyValue] || 0 : product.quantity;
-        if (available <= 0) {
-          setActionError(
-            `Esaurito: ${product.name}${variantKeyValue ? ` (${variantKeyValue.replace('-', ' / ')})` : ''} non è disponibile in magazzino.`
-          );
-          return true;
-        }
-        setActionError(null);
-        scanCounterRef.current += 1;
-        setPendingSale({ productId: product.id, variantKey: variantKeyValue, scanNonce: scanCounterRef.current });
-        setActiveView(ViewType.POS);
+        setPendingLink({ shopId, sku: product.sku, variante: varianteText });
         return true;
       }
       if (missing !== null) {
@@ -283,9 +373,9 @@ export default function App() {
       }
       return false; // testo qualunque: lo lascio al campo in cui si stava scrivendo
     },
-    [products]
+    [products, shopId, owner, otherShops, openShop]
   );
-  useBarcodeScanner(handleScan, !!user && products.length > 0);
+  useBarcodeScanner(handleScan, active && (products.length > 0 || owner));
 
   const runAction = useCallback(async (fn: () => Promise<void>) => {
     setActionError(null);
@@ -300,20 +390,20 @@ export default function App() {
   const saveProduct = useCallback(
     (data: ProductFormValues, images: ProductImagesInput, id?: string) =>
       runAction(async () => {
-        const targetId = id || doc(collection(db, 'products')).id;
+        const targetId = id || doc(collection(db, path('products'))).id;
         const normalizedSku = data.sku.trim().toLowerCase();
         const nowIso = new Date().toISOString();
 
         let uploadedUrls: string[] = [];
         if (images.newFiles.length > 0) {
-          uploadedUrls = await uploadProductImages(targetId, images.newFiles);
+          uploadedUrls = await uploadProductImages(shopId, targetId, images.newFiles);
         }
         const finalImages = [...images.keepUrls, ...uploadedUrls];
 
         try {
           await runTransaction(db, async (tx) => {
-            const skuRef = doc(db, 'productSkus', normalizedSku);
-            const productRef = doc(db, 'products', targetId);
+            const skuRef = doc(db, path('productSkus'), normalizedSku);
+            const productRef = doc(db, path('products'), targetId);
             const skuSnap = await tx.get(skuRef);
 
             if (id) {
@@ -323,7 +413,7 @@ export default function App() {
                 : null;
               if (previousSku !== normalizedSku) {
                 if (skuSnap.exists()) throw new Error('Questo SKU è già usato da un altro prodotto.');
-                if (previousSku) tx.delete(doc(db, 'productSkus', previousSku));
+                if (previousSku) tx.delete(doc(db, path('productSkus'), previousSku));
                 tx.set(skuRef, { productId: targetId });
               }
               tx.update(productRef, { ...data, images: finalImages, updatedAt: nowIso });
@@ -346,7 +436,7 @@ export default function App() {
         setEditingProduct(null);
         setActiveView(ViewType.INVENTORY);
       }),
-    [runAction, products]
+    [runAction, products, shopId, path]
   );
 
   const deleteProduct = useCallback(
@@ -354,16 +444,16 @@ export default function App() {
       runAction(async () => {
         const product = products.find((p) => p.id === id);
         const batch = writeBatch(db);
-        batch.delete(doc(db, 'products', id));
+        batch.delete(doc(db, path('products'), id));
         if (product?.sku) {
-          batch.delete(doc(db, 'productSkus', product.sku.trim().toLowerCase()));
+          batch.delete(doc(db, path('productSkus'), product.sku.trim().toLowerCase()));
         }
         await batch.commit();
         if (product?.images?.length) {
           await Promise.all(product.images.map((url) => deleteProductImage(url).catch(() => {})));
         }
       }),
-    [runAction, products]
+    [runAction, products, path]
   );
 
   const createMovement = useCallback(
@@ -371,8 +461,8 @@ export default function App() {
       runAction(async () => {
         if (!user) throw new Error('Devi accedere per registrare un movimento.');
         const delta = input.type === 'in' ? input.quantity : -input.quantity;
-        const productRef = doc(db, 'products', input.productId);
-        const movementRef = doc(collection(db, 'stockMovements'));
+        const productRef = doc(db, path('products'), input.productId);
+        const movementRef = doc(collection(db, path('stockMovements')));
         const nowIso = new Date().toISOString();
         await runTransaction(db, async (tx) => {
           const snap = await tx.get(productRef);
@@ -404,7 +494,7 @@ export default function App() {
           });
         });
       }),
-    [runAction, user]
+    [runAction, user, path]
   );
 
   const emitReceipt = useCallback(
@@ -420,9 +510,10 @@ export default function App() {
         totalPrice: number;
         userName: string;
         createdAt: string;
+        shopName: string;
       }
     ) => {
-      const saleRef = doc(db, 'sales', saleId);
+      const saleRef = doc(db, path('sales'), saleId);
       // Restituisce true se lo stato è stato salvato su Firestore.
       const setStatus = (patch: Record<string, unknown>): Promise<boolean> =>
         updateDoc(saleRef, { ...patch, receiptUpdatedAt: new Date().toISOString() }).then(
@@ -440,7 +531,7 @@ export default function App() {
       try {
         const res = await fetch(RECEIPT_API_URL, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await serviceHeaders(),
           body: JSON.stringify({ product, sale, saleId }),
           signal: controller.signal,
         });
@@ -481,7 +572,7 @@ export default function App() {
         clearTimeout(timeout);
       }
     },
-    []
+    [path]
   );
 
   const retryReceipt = useCallback(
@@ -500,15 +591,16 @@ export default function App() {
         totalPrice: sale.totalPrice,
         userName: sale.userName,
         createdAt: sale.createdAt,
+        shopName,
       });
     },
-    [products, emitReceipt]
+    [products, emitReceipt, shopName]
   );
 
   // Segna come emesso uno scontrino che esiste già su Billy ma il cui esito non è stato salvato (nessuna nuova emissione).
   const markReceiptEmitted = useCallback(async (sale: Sale, numeroDocumento: string) => {
     try {
-      await updateDoc(doc(db, 'sales', sale.id), {
+      await updateDoc(doc(db, path('sales'), sale.id), {
         receiptStatus: 'emitted',
         receiptNumber: numeroDocumento.trim() || null,
         receiptTest: false,
@@ -519,7 +611,7 @@ export default function App() {
       console.warn('[Scontrino] Impossibile segnare lo scontrino come emesso:', err);
       setActionError('Non sono riuscito a salvare lo stato dello scontrino. Riprova tra poco.');
     }
-  }, []);
+  }, [path]);
 
   const sellProduct = useCallback(
     (input: {
@@ -532,9 +624,9 @@ export default function App() {
     }) =>
       runAction(async () => {
         if (!user) throw new Error('Devi accedere per registrare una vendita.');
-        const productRef = doc(db, 'products', input.productId);
-        const saleRef = doc(collection(db, 'sales'));
-        const movementRef = doc(collection(db, 'stockMovements'));
+        const productRef = doc(db, path('products'), input.productId);
+        const saleRef = doc(collection(db, path('sales')));
+        const movementRef = doc(collection(db, path('stockMovements')));
         const nowIso = new Date().toISOString();
         const totalPrice = input.quantity * input.unitPrice - input.commission;
         let productSnapshot: Product | null = null;
@@ -565,7 +657,7 @@ export default function App() {
             userId: user.uid,
             userName: user.displayName,
             createdAt: nowIso,
-            ...(input.paymentMethod === 'carta' ? { receiptStatus: 'pending' as const } : {}),
+            ...(input.paymentMethod === 'carta' && receiptsEnabled ? { receiptStatus: 'pending' as const } : {}),
           };
           tx.set(saleRef, sale);
 
@@ -596,29 +688,29 @@ export default function App() {
             totalPrice,
             userName: user.displayName,
             createdAt: nowIso,
+            shopName,
           };
+          const emailBody = JSON.stringify({ product: productSnapshot, sale: salePayload });
 
-          fetch(EMAIL_API_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ product: productSnapshot, sale: salePayload }),
-          }).catch((err) => console.warn('[Email] Invio notifica vendita non riuscito:', err));
+          serviceHeaders()
+            .then((headers) => fetch(EMAIL_API_URL, { method: 'POST', headers, body: emailBody }))
+            .catch((err) => console.warn('[Email] Invio notifica vendita non riuscito:', err));
 
-          if (input.paymentMethod === 'carta') {
+          if (input.paymentMethod === 'carta' && receiptsEnabled) {
             void emitReceipt(saleRef.id, productSnapshot, salePayload);
           }
         }
       }),
-    [runAction, user, emitReceipt]
+    [runAction, user, emitReceipt, path, shopName, receiptsEnabled]
   );
 
   const cancelSale = useCallback(
     (sale: Sale) =>
       runAction(async () => {
         if (!user) throw new Error('Devi accedere per annullare una vendita.');
-        const productRef = doc(db, 'products', sale.productId);
-        const movementRef = doc(collection(db, 'stockMovements'));
-        const saleRef = doc(db, 'sales', sale.id);
+        const productRef = doc(db, path('products'), sale.productId);
+        const movementRef = doc(collection(db, path('stockMovements')));
+        const saleRef = doc(db, path('sales'), sale.id);
         const nowIso = new Date().toISOString();
         await runTransaction(db, async (tx) => {
           const snap = await tx.get(productRef);
@@ -647,12 +739,25 @@ export default function App() {
           tx.delete(saleRef);
         });
       }),
-    [runAction, user]
+    [runAction, user, path]
   );
 
-  const updateUserRole = useCallback(
-    (uid: string, role: UserRole) => runAction(() => updateDoc(doc(db, 'users', uid), { role })),
+  const updateUserAccess = useCallback(
+    (uid: string, access: { role?: UserRole; shopId?: string | null; status?: UserStatus }) =>
+      runAction(() => updateDoc(doc(db, 'users', uid), access)),
     [runAction]
+  );
+
+  const createShop = useCallback(
+    async (name: string, receipts: boolean) => {
+      const clean = name.trim();
+      if (!clean) throw new Error('Scrivi il nome del negozio.');
+      if (shops.some((s) => s.name.toLowerCase() === clean.toLowerCase())) {
+        throw new Error('Esiste già un negozio con questo nome.');
+      }
+      await addDoc(collection(db, 'shops'), { name: clean, receipts, createdAt: new Date().toISOString() });
+    },
+    [otherShops]
   );
 
   const resetMovementsHistory = useCallback(
@@ -663,11 +768,11 @@ export default function App() {
         const chunkSize = 450;
         for (let i = 0; i < ids.length; i += chunkSize) {
           const batch = writeBatch(db);
-          ids.slice(i, i + chunkSize).forEach((id) => batch.delete(doc(db, 'stockMovements', id)));
+          ids.slice(i, i + chunkSize).forEach((id) => batch.delete(doc(db, path('stockMovements'), id)));
           await batch.commit();
         }
       }),
-    [runAction, isAdmin, movements]
+    [runAction, isAdmin, movements, path]
   );
 
   const saveBlankGarment = useCallback(
@@ -676,28 +781,28 @@ export default function App() {
         if (!isAdmin) throw new Error('Solo un admin può gestire il magazzino.');
         const nowIso = new Date().toISOString();
         if (id) {
-          await updateDoc(doc(db, 'blankGarments', id), { ...data, updatedAt: nowIso });
+          await updateDoc(doc(db, path('blankGarments'), id), { ...data, updatedAt: nowIso });
         } else {
-          await addDoc(collection(db, 'blankGarments'), { ...data, createdAt: nowIso, updatedAt: nowIso });
+          await addDoc(collection(db, path('blankGarments')), { ...data, createdAt: nowIso, updatedAt: nowIso });
         }
       }),
-    [runAction, isAdmin]
+    [runAction, isAdmin, path]
   );
 
   const deleteBlankGarment = useCallback(
     (id: string) =>
       runAction(async () => {
         if (!isAdmin) throw new Error('Solo un admin può gestire il magazzino.');
-        await deleteDoc(doc(db, 'blankGarments', id));
+        await deleteDoc(doc(db, path('blankGarments'), id));
       }),
-    [runAction, isAdmin]
+    [runAction, isAdmin, path]
   );
 
   const adjustBlankGarmentVariant = useCallback(
     (garmentId: string, variantKey: string, quantity: number) =>
       runAction(async () => {
         if (!isAdmin) throw new Error('Solo un admin può gestire il magazzino.');
-        const garmentRef = doc(db, 'blankGarments', garmentId);
+        const garmentRef = doc(db, path('blankGarments'), garmentId);
         const nowIso = new Date().toISOString();
         await runTransaction(db, async (tx) => {
           const snap = await tx.get(garmentRef);
@@ -709,7 +814,7 @@ export default function App() {
           tx.update(garmentRef, { variants, quantity: g.quantity + delta, updatedAt: nowIso });
         });
       }),
-    [runAction, isAdmin]
+    [runAction, isAdmin, path]
   );
 
   const transferBlankGarmentToProduct = useCallback(
@@ -718,9 +823,9 @@ export default function App() {
         if (!isAdmin) throw new Error('Solo un admin può trasferire dal magazzino.');
         if (!user) throw new Error('Devi accedere per trasferire dal magazzino.');
         if (input.quantity <= 0) throw new Error('La quantità deve essere maggiore di zero.');
-        const garmentRef = doc(db, 'blankGarments', input.garmentId);
-        const productRef = doc(db, 'products', input.productId);
-        const movementRef = doc(collection(db, 'stockMovements'));
+        const garmentRef = doc(db, path('blankGarments'), input.garmentId);
+        const productRef = doc(db, path('products'), input.productId);
+        const movementRef = doc(collection(db, path('stockMovements')));
         const nowIso = new Date().toISOString();
         await runTransaction(db, async (tx) => {
           const garmentSnap = await tx.get(garmentRef);
@@ -763,7 +868,7 @@ export default function App() {
           });
         });
       }),
-    [runAction, isAdmin, user]
+    [runAction, isAdmin, user, path]
   );
 
   const cancelBlankGarmentTransfer = useCallback(
@@ -772,9 +877,9 @@ export default function App() {
         if (!isAdmin) throw new Error('Solo un admin può annullare un carico dal magazzino.');
         if (!user) throw new Error('Devi accedere per annullare un carico.');
         if (!movement.relatedGarmentId || !movement.variantKey) throw new Error('Questo movimento non è annullabile.');
-        const productRef = doc(db, 'products', movement.productId);
-        const garmentRef = doc(db, 'blankGarments', movement.relatedGarmentId);
-        const newMovementRef = doc(collection(db, 'stockMovements'));
+        const productRef = doc(db, path('products'), movement.productId);
+        const garmentRef = doc(db, path('blankGarments'), movement.relatedGarmentId);
+        const newMovementRef = doc(collection(db, path('stockMovements')));
         const nowIso = new Date().toISOString();
         await runTransaction(db, async (tx) => {
           const productSnap = await tx.get(productRef);
@@ -813,7 +918,7 @@ export default function App() {
           });
         });
       }),
-    [runAction, isAdmin, user]
+    [runAction, isAdmin, user, path]
   );
 
   const lowStockProducts = products.filter((p) => p.quantity <= p.minStockLevel);
@@ -834,7 +939,27 @@ export default function App() {
   };
 
   const renderView = () => {
+    if (activeView === ViewType.SHOPS && owner) {
+      return (
+        <ShopsOverview
+          shops={shops}
+          users={users}
+          newShopOpen={newShopOpen}
+          onNewShopOpenChange={setNewShopOpen}
+          onOpen={(id) => openShop(id)}
+          onCreate={createShop}
+        />
+      );
+    }
+    if (activeView === ViewType.USERS) {
+      return owner ? (
+        <UsersSettings users={users} shops={shops} currentUserId={user?.uid || ''} onUpdate={updateUserAccess} />
+      ) : null;
+    }
+    // Finché non arrivano i prodotti del negozio scelto non mostro pagine con dati vuoti o di un altro negozio.
+    if (loadedShopId !== shopId || !currentShop) return <ReportsLoadingFallback label="Caricamento negozio..." />;
     switch (activeView) {
+      case ViewType.SHOPS: // chi non è proprietario non ha la pagina dei negozi
       case ViewType.DASHBOARD:
         return (
           <Dashboard
@@ -852,6 +977,7 @@ export default function App() {
             sales={sales}
             isAdmin={isAdmin}
             canManageStock={canManageStock}
+            shopId={shopId}
             onEdit={goToEdit}
             onDelete={deleteProduct}
             onAdd={goToAdd}
@@ -909,13 +1035,27 @@ export default function App() {
               initialVariantKey={pendingSale?.variantKey ?? null}
               scanNonce={pendingSale?.scanNonce}
             />
-            <SalesLog sales={sales} isAdmin={isAdmin} onCancelSale={cancelSale} onEmitReceipt={retryReceipt} onMarkEmitted={markReceiptEmitted} />
+            <SalesLog
+              sales={sales}
+              isAdmin={isAdmin}
+              onCancelSale={cancelSale}
+              onEmitReceipt={retryReceipt}
+              onMarkEmitted={markReceiptEmitted}
+              receiptsEnabled={receiptsEnabled}
+            />
           </div>
         );
       case ViewType.REPORTS:
         return (
           <Suspense fallback={<ReportsLoadingFallback />}>
-            <ReportsExport products={products} sales={sales} blankGarments={blankGarments} isAdmin={isAdmin} />
+            <ReportsExport
+              products={products}
+              sales={sales}
+              blankGarments={blankGarments}
+              isAdmin={isAdmin}
+              shopId={shopId}
+              shopName={shopName}
+            />
           </Suspense>
         );
       case ViewType.STATS:
@@ -923,10 +1063,6 @@ export default function App() {
           <Suspense fallback={<ReportsLoadingFallback />}>
             <StatsView sales={sales} products={products} movements={movements} />
           </Suspense>
-        ) : null;
-      case ViewType.USERS:
-        return isAdmin ? (
-          <UsersSettings users={users} currentUserId={user?.uid || ''} onUpdateRole={updateUserRole} />
         ) : null;
       default:
         return null;
@@ -964,12 +1100,23 @@ export default function App() {
     );
   }
 
+  if (user && !authLoading && !active) return <PendingScreen user={user} />;
+
   return (
     <Layout
       user={user}
       authLoading={authLoading}
       lowStockCount={lowStockProducts.length}
       activeView={activeView}
+      shops={shops}
+      shopId={shopId}
+      owner={owner}
+      pendingCount={users.filter((u) => userStatus(u) === 'pending').length}
+      onSelectShop={(id) => openShop(id)}
+      onNewShop={() => {
+        setActiveView(ViewType.SHOPS);
+        setNewShopOpen(true);
+      }}
       onViewChange={(view) => {
         setEditingProduct(null);
         setActiveView(view);
@@ -986,7 +1133,8 @@ export default function App() {
           </button>
         </div>
       )}
-      {renderView()}
+      {/* La chiave azzera i campi compilati quando si cambia negozio */}
+      <React.Fragment key={shopId}>{renderView()}</React.Fragment>
     </Layout>
   );
 }

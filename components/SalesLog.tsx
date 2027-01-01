@@ -9,6 +9,7 @@ interface SalesLogProps {
   onCancelSale: (sale: Sale) => void;
   onEmitReceipt: (sale: Sale) => void;
   onMarkEmitted: (sale: Sale, numeroDocumento: string) => void;
+  receiptsEnabled: boolean;
 }
 
 const STALE_PENDING_MS = 3 * 60 * 1000;
@@ -26,13 +27,16 @@ function receiptView(sale: Sale): ReceiptView {
   return 'unknown';
 }
 
-export default function SalesLog({ sales, isAdmin, onCancelSale, onEmitReceipt, onMarkEmitted }: SalesLogProps) {
+export default function SalesLog({ sales, isAdmin, onCancelSale, onEmitReceipt, onMarkEmitted, receiptsEnabled }: SalesLogProps) {
+  // Negozio con scontrini spenti: le vendite senza stato non richiedono lo scontrino.
+  const viewOf = (sale: Sale): ReceiptView =>
+    !receiptsEnabled && !sale.receiptStatus ? 'not-required' : receiptView(sale);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [confirmReceiptId, setConfirmReceiptId] = useState<string | null>(null);
   const [markId, setMarkId] = useState<string | null>(null);
   const [markNumber, setMarkNumber] = useState('');
 
-  const missingReceipts = sales.filter((s) => receiptView(s) === 'failed').length;
+  const missingReceipts = sales.filter((s) => viewOf(s) === 'failed').length;
 
   return (
     <div>
@@ -112,7 +116,7 @@ export default function SalesLog({ sales, isAdmin, onCancelSale, onEmitReceipt, 
                   <td className="px-4 py-3 text-slate-400 dark:text-night-500 font-medium">{formatDate(sale.createdAt)}</td>
                   <td className="px-4 py-3">
                     {(() => {
-                      const view = receiptView(sale);
+                      const view = viewOf(sale);
                       const badge = 'inline-flex items-center gap-1.5 font-bold px-2.5 py-1 rounded-full text-xs whitespace-nowrap';
                       if (view === 'not-required') return <span className="text-slate-300 dark:text-night-600">—</span>;
                       if (view === 'emitted')

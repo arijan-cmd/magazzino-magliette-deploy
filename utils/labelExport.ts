@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import JSZip from 'jszip';
 import { Product } from '../types';
 import { sortSizes, variantKey } from '../constants';
+import { MAIN_SHOP } from './shops';
 
 // Etichetta 40x30mm alla risoluzione 203dpi della Phomemo M220 (~8 px/mm).
 const LABEL_WIDTH = 320;
@@ -163,9 +164,12 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-function buildSaleUrl(sku: string, variant: string | null): string {
+function buildSaleUrl(shopId: string, sku: string, variant: string | null): string {
   const base = window.location.origin + window.location.pathname;
-  const params = new URLSearchParams({ vendi: sku });
+  const params = new URLSearchParams();
+  // Le etichette di Alvares Shop restano identiche a quelle già stampate.
+  if (shopId !== MAIN_SHOP.id) params.set('negozio', shopId);
+  params.set('vendi', sku);
   if (variant) params.set('variante', variant);
   return `${base}?${params.toString()}`;
 }
@@ -174,7 +178,7 @@ function slugify(text: string): string {
   return text.replace(/[^a-zA-Z0-9_-]+/g, '-');
 }
 
-export async function exportQrLabels(products: Product[]): Promise<void> {
+export async function exportQrLabels(products: Product[], shopId: string): Promise<void> {
   const specs: LabelSpec[] = [];
 
   products.forEach((p) => {
@@ -191,7 +195,7 @@ export async function exportQrLabels(products: Product[]): Promise<void> {
             colore,
             taglia,
             prezzo: p.salePrice,
-            url: buildSaleUrl(p.sku, key),
+            url: buildSaleUrl(shopId, p.sku, key),
           });
         })
       );
@@ -202,7 +206,7 @@ export async function exportQrLabels(products: Product[]): Promise<void> {
         colore: '-',
         taglia: '-',
         prezzo: p.salePrice,
-        url: buildSaleUrl(p.sku, null),
+        url: buildSaleUrl(shopId, p.sku, null),
       });
     }
   });

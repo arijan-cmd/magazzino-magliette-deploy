@@ -1,11 +1,22 @@
 export type UserRole = 'admin' | 'staff' | 'venditore';
 
+export type UserStatus = 'pending' | 'active' | 'suspended' | 'rejected';
+
+export interface Shop {
+  id: string;
+  name: string;
+  receipts: boolean; // se false le vendite con carta non emettono lo scontrino
+  createdAt: string; // ISO
+}
+
 export interface AppUser {
   uid: string;
   email: string;
   displayName: string;
   role: UserRole;
   createdAt: string; // ISO
+  shopId?: string | null; // assente: proprietario (se admin) oppure Alvares Shop (account già esistenti)
+  status?: UserStatus; // assente = attivo (account creati prima dell'approvazione)
 }
 
 export interface Product {
@@ -100,6 +111,7 @@ export enum ViewType {
   REPORTS = 'reports',
   STATS = 'stats',
   USERS = 'users',
+  SHOPS = 'shops',
 }
 
 export enum PeriodType {

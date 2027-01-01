@@ -24,6 +24,7 @@ interface InventoryTableProps {
   sales: Sale[];
   isAdmin: boolean;
   canManageStock: boolean;
+  shopId: string;
   onEdit: (product: Product) => void;
   onDelete: (id: string) => void;
   onAdd: () => void;
@@ -319,6 +320,7 @@ export default function InventoryTable({
   sales,
   isAdmin,
   canManageStock,
+  shopId,
   onEdit,
   onDelete,
   onAdd,
@@ -339,7 +341,7 @@ export default function InventoryTable({
     setPrintError(null);
     try {
       const { exportQrLabels } = await import('../utils/labelExport');
-      await exportQrLabels([product]);
+      await exportQrLabels([product], shopId);
     } catch (err) {
       setPrintError((err as Error).message || "Errore nella generazione dell'etichetta.");
     } finally {

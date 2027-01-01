@@ -8,6 +8,7 @@ import {
   canShareFiles,
   PdfFile,
   savePdf,
+  setReportShopName,
   sharePdf,
 } from '../utils/pdfExport';
 import { exportInventoryToCSV, exportSalesToCSV } from '../utils/csvExport';
@@ -32,6 +33,8 @@ interface ReportsExportProps {
   sales: Sale[];
   blankGarments: BlankGarment[];
   isAdmin: boolean;
+  shopId: string;
+  shopName: string;
 }
 
 type Tab = 'sales' | 'inventory' | 'reorder' | 'blank' | 'labels';
@@ -226,7 +229,8 @@ function PdfButtons({ build, label = 'Scarica PDF', disabled }: { build: () => P
   );
 }
 
-export default function ReportsExport({ products, sales, blankGarments, isAdmin }: ReportsExportProps) {
+export default function ReportsExport({ products, sales, blankGarments, isAdmin, shopId, shopName }: ReportsExportProps) {
+  setReportShopName(shopName);
   const [tab, setTab] = useState<Tab>('sales');
 
   const categories = useMemo(() => Array.from(new Set(products.map((p) => p.category))).filter(Boolean).sort(), [products]);
@@ -267,7 +271,7 @@ export default function ReportsExport({ products, sales, blankGarments, isAdmin 
     setLabelBusy(true);
     setLabelError(null);
     try {
-      await exportQrLabels(labelProductId ? products.filter((p) => p.id === labelProductId) : products);
+      await exportQrLabels(labelProductId ? products.filter((p) => p.id === labelProductId) : products, shopId);
     } catch (err) {
       setLabelError((err as Error).message || 'Errore nella generazione delle etichette.');
     } finally {
