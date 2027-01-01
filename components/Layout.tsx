@@ -30,6 +30,7 @@ import { auth } from '../services/firebase';
 import { APP_NAME, NAV_ITEMS, ROLE_LABELS } from '../constants';
 import { AppUser, Shop, ViewType } from '../types';
 import { setRegistrationName } from '../utils/shops';
+import ShopLogo from './ShopLogo';
 import { applyTheme, getCurrentTheme, Theme } from '../utils/theme';
 
 interface LayoutProps {
@@ -76,7 +77,7 @@ function ShopSwitcher({
   }, [open]);
 
   if (!owner) {
-    return <p className="text-sm font-extrabold tracking-tight truncate text-slate-900 dark:text-white">{name}</p>;
+    return <p className="text-sm font-extrabold tracking-tight leading-tight line-clamp-2 text-slate-900 dark:text-white">{name}</p>;
   }
 
   const choose = (action: () => void) => () => {
@@ -94,7 +95,7 @@ function ShopSwitcher({
         aria-expanded={open}
         className="flex items-center gap-1.5 max-w-full text-sm font-extrabold tracking-tight text-slate-900 dark:text-white"
       >
-        <span className="truncate">{name}</span>
+        <span className="leading-tight line-clamp-2 text-left">{name}</span>
         <CaretDown size={13} weight="bold" className="shrink-0" />
       </button>
       {open && (
@@ -103,7 +104,8 @@ function ShopSwitcher({
           <div className="absolute left-0 top-full mt-2 z-50 w-60 max-h-[60vh] overflow-y-auto p-1.5 rounded-xl bg-white dark:bg-night-900 border border-slate-200 dark:border-night-700 shadow-soft">
             {shops.map((s) => (
               <button key={s.id} type="button" onClick={choose(() => onSelectShop(s.id))} className={itemClass}>
-                <span className="truncate flex-1">{s.name}</span>
+                <ShopLogo shop={s} size={28} />
+                <span className="leading-tight line-clamp-2 flex-1">{s.name}</span>
                 {!overview && s.id === shopId && <Check size={15} weight="bold" className="shrink-0" />}
               </button>
             ))}
@@ -410,6 +412,7 @@ export default function Layout({
       ]
     : NAV_ITEMS.filter((item) => (item.ownerOnly ? owner : !item.roles || item.roles.includes(user.role)));
   const roleName = owner ? 'Proprietario' : ROLE_LABELS[user.role];
+  const headerShop = overview ? null : shops.find((s) => s.id === shopId);
   const switcher = (
     <ShopSwitcher
       shops={shops}
@@ -431,8 +434,8 @@ export default function Layout({
       {/* Sidebar desktop/tablet landscape */}
       <aside className="hidden md:flex md:w-64 bg-[#bfddeb] dark:bg-[#0a1630] text-slate-900 dark:text-white md:flex-col shrink-0 md:h-screen md:sticky md:top-0 dark:border-r dark:border-night-950/60">
         <div className="p-5 flex items-center gap-3 border-b border-slate-900/10 dark:border-white/10">
-          <div className="w-9 h-9 rounded-xl overflow-hidden shrink-0 shadow-[0_0_16px_rgba(191,221,235,0.35)]">
-            <img src="/icon-192-v4.png" alt={APP_NAME} className="w-full h-full object-cover" />
+          <div className="rounded-xl shrink-0 shadow-[0_0_16px_rgba(191,221,235,0.35)]">
+            <ShopLogo shop={headerShop} size={36} />
           </div>
           <div className="min-w-0 flex-1">
             {switcher}
@@ -499,9 +502,7 @@ export default function Layout({
       {/* Header fisso mobile/tablet portrait */}
       <header className="md:hidden fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-3 px-4 pt-[calc(env(safe-area-inset-top)+0.625rem)] pb-2.5 bg-white/85 dark:bg-night-900/85 backdrop-blur-lg border-b border-slate-200/80 dark:border-night-800">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl overflow-hidden shrink-0">
-            <img src="/icon-192-v4.png" alt={APP_NAME} className="w-full h-full object-cover" />
-          </div>
+          <ShopLogo shop={headerShop} size={32} />
           <div className="min-w-0">
             {switcher}
             <p className="text-[10px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide leading-tight">

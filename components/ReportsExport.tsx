@@ -8,7 +8,7 @@ import {
   canShareFiles,
   PdfFile,
   savePdf,
-  setReportShopName,
+  setReportShop,
   sharePdf,
 } from '../utils/pdfExport';
 import { exportInventoryToCSV, exportSalesToCSV } from '../utils/csvExport';
@@ -35,6 +35,7 @@ interface ReportsExportProps {
   isAdmin: boolean;
   shopId: string;
   shopName: string;
+  shopLogo?: string;
 }
 
 type Tab = 'sales' | 'inventory' | 'reorder' | 'blank' | 'labels';
@@ -229,8 +230,8 @@ function PdfButtons({ build, label = 'Scarica PDF', disabled }: { build: () => P
   );
 }
 
-export default function ReportsExport({ products, sales, blankGarments, isAdmin, shopId, shopName }: ReportsExportProps) {
-  setReportShopName(shopName);
+export default function ReportsExport({ products, sales, blankGarments, isAdmin, shopId, shopName, shopLogo }: ReportsExportProps) {
+  setReportShop(shopName, shopLogo);
   const [tab, setTab] = useState<Tab>('sales');
 
   const categories = useMemo(() => Array.from(new Set(products.map((p) => p.category))).filter(Boolean).sort(), [products]);

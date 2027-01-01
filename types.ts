@@ -7,6 +7,7 @@ export interface Shop {
   name: string;
   receipts: boolean; // se false le vendite con carta non emettono lo scontrino
   createdAt: string; // ISO
+  logo?: string; // immagine ridotta (data URL); vuoto = nessun logo caricato
 }
 
 export interface AppUser {

@@ -139,18 +139,28 @@ function text(doc: jsPDF, value: string, x: number, y: number, size: number, col
   doc.text(value, x, y, { align });
 }
 
-// Nome del negozio scritto nell'intestazione dei PDF.
+// Nome e logo del negozio scritti nell'intestazione dei PDF.
 let reportShopName = 'T-Shirt Shop';
-export function setReportShopName(name: string): void {
+let reportShopLogo: string | undefined;
+export function setReportShop(name: string, logo?: string): void {
   reportShopName = name;
+  reportShopLogo = logo;
 }
+
+const LOGO_MM = 18; // altezza del logo
+const LOGO_MAX_MM = 52; // larghezza massima
 
 // Intestazione blu con riga corallo; restituisce la posizione da cui continuare
 function drawHeader(doc: jsPDF, title: string, subtitle: string): number {
   const width = doc.internal.pageSize.getWidth();
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
-  const lines: string[] = doc.splitTextToSize(`${reportShopName} · ${subtitle}`, width - MARGIN * 2);
+  const size = reportShopLogo ? doc.getImageProperties(reportShopLogo) : null;
+  const logoScale = size ? Math.min(LOGO_MM / size.height, LOGO_MAX_MM / size.width) : 0;
+  const logoW = size ? size.width * logoScale : 0;
+  const logoH = size ? size.height * logoScale : 0;
+  const logoSpace = size ? logoW + 6 : 0;
+  const lines: string[] = doc.splitTextToSize(`${reportShopName} · ${subtitle}`, width - MARGIN * 2 - logoSpace);
   const height = 26 + lines.length * 4.4;
   doc.setFillColor(...NAVY);
   doc.rect(0, 0, width, height, 'F');
@@ -161,6 +171,10 @@ function drawHeader(doc: jsPDF, title: string, subtitle: string): number {
   doc.setFontSize(9.5);
   doc.setTextColor(...AZURE);
   doc.text(lines, MARGIN, 24);
+  if (reportShopLogo && size) {
+    const format = reportShopLogo.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
+    doc.addImage(reportShopLogo, format, width - MARGIN - logoW, (height - logoH) / 2, logoW, logoH);
+  }
   return height + 9;
 }
 

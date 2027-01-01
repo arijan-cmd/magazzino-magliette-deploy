@@ -87,13 +87,20 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // --- shops: i negozi oltre ad Alvares Shop ---
+    // --- shops: nome, scontrino e logo dei negozi (solo il proprietario li modifica) ---
+    // Il documento di Alvares Shop serve solo per il logo: i suoi dati restano nelle raccolte principali.
+    function isValidLogo(logo) {
+      return logo == '' ||
+        (logo is string && logo.size() <= 150000 && logo.matches('data:image/(png|jpeg);base64,[A-Za-z0-9+/=]+'));
+    }
+
     match /shops/{shopId} {
       allow read: if inShop(shopId);
-      allow create, update: if isOwner() && shopId != 'alvares' &&
+      allow create, update: if isOwner() &&
         incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 60 &&
         incoming().receipts is bool &&
-        incoming().createdAt is string;
+        incoming().createdAt is string &&
+        isValidLogo(incoming().get('logo', ''));
       allow delete: if false;
     }
 

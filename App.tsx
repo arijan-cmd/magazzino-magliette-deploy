@@ -9,6 +9,7 @@ import {
   orderBy,
   query,
   runTransaction,
+  setDoc,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -110,7 +111,7 @@ export default function App() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [selectedShopId, setSelectedShopId] = useState(MAIN_SHOP.id); // usato solo dal proprietario
-  const [otherShops, setOtherShops] = useState<Shop[]>([]);
+  const [shopDocs, setShopDocs] = useState<Shop[]>([]); // documenti "shops" visibili all'utente
   const [loadedShopId, setLoadedShopId] = useState<string | null>(null); // negozio di cui sono arrivati i prodotti
   const [pendingLink, setPendingLink] = useState<PendingLink | null>(readPendingLink);
   const [newShopOpen, setNewShopOpen] = useState(false);
@@ -118,7 +119,11 @@ export default function App() {
   const active = !!user && userStatus(user) === 'active';
   const owner = !!user && isOwner(user);
   const shopId = !user || owner ? selectedShopId : userShopId(user);
-  const shops = [MAIN_SHOP, ...otherShops];
+  // Alvares Shop esiste anche senza documento: da quello prendo solo il logo.
+  const shops = [
+    { ...MAIN_SHOP, logo: shopDocs.find((s) => s.id === MAIN_SHOP.id)?.logo },
+    ...shopDocs.filter((s) => s.id !== MAIN_SHOP.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  ];
   const currentShop = shops.find((s) => s.id === shopId);
   const shopName = currentShop?.name ?? '';
   const receiptsEnabled = currentShop?.receipts !== false;
@@ -187,25 +192,18 @@ export default function App() {
 
   // Elenco dei negozi: il proprietario li vede tutti, gli altri solo il proprio.
   useEffect(() => {
-    setOtherShops([]);
+    setShopDocs([]);
     if (!active) return;
     if (owner) {
       return onSnapshot(
         collection(db, 'shops'),
-        (snap) =>
-          setOtherShops(
-            snap.docs
-              .map((d) => ({ ...(d.data() as Shop), id: d.id }))
-              .filter((s) => s.id !== MAIN_SHOP.id)
-              .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-          ),
+        (snap) => setShopDocs(snap.docs.map((d) => ({ ...(d.data() as Shop), id: d.id }))),
         logListError('shops')
       );
     }
-    if (shopId === MAIN_SHOP.id) return;
     return onSnapshot(
       doc(db, 'shops', shopId),
-      (snap) => setOtherShops(snap.exists() ? [{ ...(snap.data() as Shop), id: snap.id }] : []),
+      (snap) => setShopDocs(snap.exists() ? [{ ...(snap.data() as Shop), id: snap.id }] : []),
       logListError('shops')
     );
   }, [user?.uid, active, owner, shopId]);
@@ -319,7 +317,7 @@ export default function App() {
     scanCounterRef.current += 1;
     setPendingSale({ productId: product.id, variantKey: variantKeyValue, scanNonce: scanCounterRef.current });
     setActiveView(ViewType.POS);
-  }, [pendingLink, active, owner, loadedShopId, shopId, products, otherShops, openShop]);
+  }, [pendingLink, active, owner, loadedShopId, shopId, products, shopDocs, openShop]);
 
   // Pistola lettore QR: il codice è l'indirizzo dell'etichetta (…?vendi=SKU&variante=Colore-Taglia) oppure il solo SKU
   const handleScan = useCallback(
@@ -373,7 +371,7 @@ export default function App() {
       }
       return false; // testo qualunque: lo lascio al campo in cui si stava scrivendo
     },
-    [products, shopId, owner, otherShops, openShop]
+    [products, shopId, owner, shopDocs, openShop]
   );
   useBarcodeScanner(handleScan, active && (products.length > 0 || owner));
 
@@ -757,7 +755,17 @@ export default function App() {
       }
       await addDoc(collection(db, 'shops'), { name: clean, receipts, createdAt: new Date().toISOString() });
     },
-    [otherShops]
+    [shopDocs]
+  );
+
+  // Logo del negozio (solo il proprietario). Per Alvares Shop il documento viene creato la prima volta.
+  const saveShopLogo = useCallback(
+    async (id: string, logo: string) => {
+      const shop = shops.find((s) => s.id === id);
+      if (!shop) throw new Error('Negozio non trovato.');
+      await setDoc(doc(db, 'shops', id), { name: shop.name, receipts: shop.receipts, createdAt: shop.createdAt, logo }, { merge: true });
+    },
+    [shopDocs]
   );
 
   const resetMovementsHistory = useCallback(
@@ -948,6 +956,7 @@ export default function App() {
           onNewShopOpenChange={setNewShopOpen}
           onOpen={(id) => openShop(id)}
           onCreate={createShop}
+          onSaveLogo={saveShopLogo}
         />
       );
     }
@@ -1055,6 +1064,7 @@ export default function App() {
               isAdmin={isAdmin}
               shopId={shopId}
               shopName={shopName}
+              shopLogo={currentShop?.logo}
             />
           </Suspense>
         );
