@@ -60,13 +60,13 @@ function KpiCard({
   tint: string;
 }) {
   return (
-    <div className="bg-white dark:bg-night-900 border border-slate-200/80 dark:border-night-800 rounded-2xl p-5 flex items-center gap-4 shadow-softer hover:shadow-card transition-shadow duration-200">
+    <div className="bg-white dark:bg-night-900 border border-slate-200/80 dark:border-night-800 rounded-2xl p-5 flex flex-wrap items-center content-center gap-x-4 gap-y-2 shadow-softer hover:shadow-card transition-shadow duration-200">
       <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${tint}`}>
         <Icon size={19} />
       </div>
-      <div className="min-w-0">
+      <div className="flex-1 min-w-[min(8rem,100%)]">
         <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">{label}</p>
-        <p className="text-xl font-extrabold text-slate-900 dark:text-white truncate">{value}</p>
+        <p className="text-xl font-extrabold text-slate-900 dark:text-white break-words">{value}</p>
       </div>
     </div>
   );
@@ -212,15 +212,15 @@ export default function Dashboard({ products, sales, movements, isAdmin, onReset
           value={String(totalUnits)}
           tint="bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400"
         />
-        <div className="bg-white dark:bg-night-900 border border-slate-200/80 dark:border-night-800 rounded-2xl p-5 flex items-center gap-4 shadow-softer hover:shadow-card transition-shadow duration-200">
+        <div className="bg-white dark:bg-night-900 border border-slate-200/80 dark:border-night-800 rounded-2xl p-5 flex flex-wrap items-center content-center gap-x-4 gap-y-2 shadow-softer hover:shadow-card transition-shadow duration-200">
           <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
             <CurrencyEur size={19} />
           </div>
-          <div className="min-w-0">
+          <div className="flex-1 min-w-[min(8rem,100%)]">
             <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">Valore prodotti</p>
-            <p className="text-xl font-extrabold text-slate-900 dark:text-white truncate">{formatCurrency(stockValue)}</p>
+            <p className="text-xl font-extrabold text-slate-900 dark:text-white break-words">{formatCurrency(stockValue)}</p>
             {isAdmin && (
-              <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 truncate">
+              <p className="text-[11px] font-bold text-slate-400 dark:text-night-500">
                 Vendita: <span className="text-emerald-600 dark:text-emerald-400">{formatCurrency(stockSaleValue)}</span>
               </p>
             )}
@@ -272,40 +272,40 @@ export default function Dashboard({ products, sales, movements, isAdmin, onReset
           <div className="bg-white dark:bg-night-900 border border-slate-200/80 dark:border-night-800 rounded-2xl p-5 shadow-softer">
             <h4 className="text-xs font-extrabold text-slate-400 dark:text-night-500 uppercase tracking-wide mb-4">Fatturato</h4>
             <div className="grid grid-cols-2 gap-4">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center content-start gap-x-3 gap-y-1.5">
                 <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <Money size={18} />
                 </div>
-                <div className="min-w-0">
+                <div className="flex-1 min-w-[min(7rem,100%)]">
                   <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">Contanti (lordo)</p>
-                  <p className="text-lg font-extrabold text-slate-900 dark:text-white truncate">{formatCurrency(cashGross)}</p>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white break-words">{formatCurrency(cashGross)}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center content-start gap-x-3 gap-y-1.5">
                 <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
                   <CreditCard size={18} />
                 </div>
-                <div className="min-w-0">
+                <div className="flex-1 min-w-[min(7rem,100%)]">
                   <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">Carta (lordo)</p>
-                  <p className="text-lg font-extrabold text-slate-900 dark:text-white truncate">{formatCurrency(cardGross)}</p>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white break-words">{formatCurrency(cardGross)}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center content-start gap-x-3 gap-y-1.5">
                 <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 flex items-center justify-center shrink-0">
                   <CurrencyEur size={18} />
                 </div>
-                <div className="min-w-0">
+                <div className="flex-1 min-w-[min(7rem,100%)]">
                   <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">Totale lordo</p>
-                  <p className="text-lg font-extrabold text-slate-900 dark:text-white truncate">{formatCurrency(totalGross)}</p>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white break-words">{formatCurrency(totalGross)}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center content-start gap-x-3 gap-y-1.5">
                 <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                   <Percent size={18} />
                 </div>
-                <div className="min-w-0">
+                <div className="flex-1 min-w-[min(7rem,100%)]">
                   <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">Commissioni</p>
-                  <p className="text-lg font-extrabold text-slate-900 dark:text-white truncate">{formatCurrency(totalCommission)}</p>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white break-words">{formatCurrency(totalCommission)}</p>
                 </div>
               </div>
             </div>
@@ -314,31 +314,31 @@ export default function Dashboard({ products, sales, movements, isAdmin, onReset
           <div className="bg-white dark:bg-night-900 border border-slate-200/80 dark:border-night-800 rounded-2xl p-5 shadow-softer">
             <h4 className="text-xs font-extrabold text-slate-400 dark:text-night-500 uppercase tracking-wide mb-4">Vendite</h4>
             <div className="grid grid-cols-2 gap-4">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center content-start gap-x-3 gap-y-1.5">
                 <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <ShoppingBag size={18} />
                 </div>
-                <div className="min-w-0">
+                <div className="flex-1 min-w-[min(7rem,100%)]">
                   <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">Capi (contanti)</p>
-                  <p className="text-lg font-extrabold text-slate-900 dark:text-white truncate">{cashItems}</p>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white break-words">{cashItems}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center content-start gap-x-3 gap-y-1.5">
                 <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
                   <ShoppingBag size={18} />
                 </div>
-                <div className="min-w-0">
+                <div className="flex-1 min-w-[min(7rem,100%)]">
                   <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">Capi (carta)</p>
-                  <p className="text-lg font-extrabold text-slate-900 dark:text-white truncate">{cardItems}</p>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white break-words">{cardItems}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center content-start gap-x-3 gap-y-1.5">
                 <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-500/10 text-brand-600 dark:text-brand-400 flex items-center justify-center shrink-0">
                   <Stack size={18} />
                 </div>
-                <div className="min-w-0">
+                <div className="flex-1 min-w-[min(7rem,100%)]">
                   <p className="text-[11px] font-bold text-slate-400 dark:text-night-500 uppercase tracking-wide">Capi totali</p>
-                  <p className="text-lg font-extrabold text-slate-900 dark:text-white truncate">{cashItems + cardItems}</p>
+                  <p className="text-lg font-extrabold text-slate-900 dark:text-white break-words">{cashItems + cardItems}</p>
                 </div>
               </div>
             </div>
