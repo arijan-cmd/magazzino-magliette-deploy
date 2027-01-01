@@ -57,7 +57,9 @@ function ShopSwitcher({
   onSelectShop,
   onNewShop,
   onOverview,
+  pendingCount,
 }: {
+  pendingCount: number;
   shops: Shop[];
   shopId: string;
   owner: boolean;
@@ -84,6 +86,15 @@ function ShopSwitcher({
     setOpen(false);
     action();
   };
+  // Dentro un negozio le richieste in attesa si segnalano qui: la pagina degli accessi sta in "Tutti i negozi".
+  const pendingBadge = !overview && pendingCount > 0 && (
+    <span
+      aria-label={`${pendingCount} in attesa di accesso`}
+      className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center"
+    >
+      {pendingCount}
+    </span>
+  );
   const itemClass =
     'w-full flex items-center gap-2 px-3 min-h-[44px] rounded-lg text-sm font-bold text-left text-slate-700 dark:text-night-200 hover:bg-slate-100 dark:hover:bg-night-800';
 
@@ -97,6 +108,7 @@ function ShopSwitcher({
       >
         <span className="leading-tight line-clamp-2 text-left">{name}</span>
         <CaretDown size={13} weight="bold" className="shrink-0" />
+        {pendingBadge}
       </button>
       {open && (
         <>
@@ -111,7 +123,8 @@ function ShopSwitcher({
             ))}
             <div className="h-px bg-slate-200 dark:bg-night-700 my-1.5" />
             <button type="button" onClick={choose(onOverview)} className={itemClass}>
-              <Storefront size={16} /> I miei negozi
+              <Storefront size={16} /> <span className="flex-1">I miei negozi</span>
+              {pendingBadge}
             </button>
             <button type="button" onClick={choose(onNewShop)} className={`${itemClass} !text-[#c8452a] dark:!text-[#ff6b4a]`}>
               <Plus size={16} weight="bold" /> Nuovo negozio
@@ -404,13 +417,14 @@ export default function Layout({
     return <LoginForm />;
   }
 
-  const overview = owner && activeView === ViewType.SHOPS;
+  // "Tutti i negozi" comprende l'elenco dei negozi e la gestione degli accessi (solo proprietario).
+  const overview = owner && (activeView === ViewType.SHOPS || activeView === ViewType.USERS);
   const visibleItems = overview
     ? [
         { view: ViewType.SHOPS, label: 'I miei negozi', short: 'Negozi' },
         ...NAV_ITEMS.filter((item) => item.ownerOnly),
       ]
-    : NAV_ITEMS.filter((item) => (item.ownerOnly ? owner : !item.roles || item.roles.includes(user.role)));
+    : NAV_ITEMS.filter((item) => !item.ownerOnly && (!item.roles || item.roles.includes(user.role)));
   const roleName = owner ? 'Proprietario' : ROLE_LABELS[user.role];
   const headerShop = overview ? null : shops.find((s) => s.id === shopId);
   const switcher = (
@@ -422,6 +436,7 @@ export default function Layout({
       onSelectShop={onSelectShop}
       onNewShop={onNewShop}
       onOverview={() => onViewChange(ViewType.SHOPS)}
+      pendingCount={pendingCount}
     />
   );
   const isNavActive = (view: ViewType) =>
