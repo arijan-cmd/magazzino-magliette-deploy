@@ -23,8 +23,68 @@ app.use(
 app.use(express.json());
 
 app.get('/', (_req, res) => {
-  res.status(200).json({ status: 'ok', service: 'magazzino-magliette-email-service' });
+  res.status(200).json({ status: 'ok', service: 'magazzino-magliette-email-service', features: ['cart'] });
 });
+
+// Carrello della cassa: più capi venduti insieme, con un solo pagamento.
+interface CartItem {
+  name: string;
+  sku: string;
+  aliquotaIva?: string;
+  variantKey: string | null;
+  quantity: number;
+  unitPrice: number;
+}
+
+const isCart = (items: unknown): items is CartItem[] =>
+  Array.isArray(items) &&
+  items.length > 0 &&
+  items.length <= 100 &&
+  items.every(
+    (i) => i && Number.isInteger(i.quantity) && i.quantity > 0 && typeof i.unitPrice === 'number' && i.unitPrice >= 0
+  );
+
+// Importo in centesimi, per non avere errori di arrotondamento nella somma.
+const grossCents = (items: { quantity: number; unitPrice: number }[]) =>
+  items.reduce((sum, i) => sum + Math.round(i.unitPrice * 100) * i.quantity, 0);
+
+const escapeHtml = (value: unknown) =>
+  String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function cartMail(items: CartItem[], sale: Record<string, unknown>): { subject: string; html: string } {
+  const euro = (n: number) => `€${n.toFixed(2)}`;
+  const shop = String(sale.shopName || 'Alvares Shop');
+  const pieces = items.reduce((sum, i) => sum + i.quantity, 0);
+  const total = Number(sale.totalPrice) || 0;
+  const commission = Number(sale.commission) || 0;
+  const date = new Date(String(sale.createdAt || new Date().toISOString())).toLocaleString('it-IT', { timeZone: 'Europe/Rome' });
+  const rows = items
+    .map(
+      (i) => `<tr>
+        <td style="padding:10px 0;border-bottom:1px solid #e2e8f0">
+          <strong>${escapeHtml(i.name)}</strong><br>
+          <span style="font-size:12px;color:#64748b">${escapeHtml(i.variantKey ? i.variantKey.replace('-', ' / ') : i.sku)}</span>
+        </td>
+        <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;text-align:center">×${i.quantity}</td>
+        <td style="padding:10px 0;border-bottom:1px solid #e2e8f0;text-align:right;white-space:nowrap">${euro(
+          (Math.round(i.unitPrice * 100) * i.quantity) / 100
+        )}</td>
+      </tr>`
+    )
+    .join('');
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+    <body style="font-family:Arial,sans-serif;background:#f8fafc;color:#1e293b;padding:20px">
+      <div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px">
+        <h1 style="margin:0 0 4px;font-size:20px">Vendita in cassa · ${pieces} ${pieces === 1 ? 'capo' : 'capi'}</h1>
+        <p style="margin:0 0 20px;font-size:13px;color:#64748b">${escapeHtml(shop)} · ${escapeHtml(date)} · ${escapeHtml(sale.userName)}</p>
+        <table style="width:100%;border-collapse:collapse;font-size:14px">${rows}</table>
+        ${commission > 0 ? `<p style="text-align:right;font-size:13px;color:#ef4444">Commissione - ${euro(commission)}</p>` : ''}
+        <p style="text-align:right;font-size:22px;font-weight:bold;color:#059669;margin:16px 0 0">${euro(total)}</p>
+        <p style="text-align:right;font-size:13px;color:#64748b;margin:4px 0 0">${sale.paymentMethod === 'contanti' ? 'Contanti' : 'Carta'}</p>
+      </div>
+    </body></html>`;
+  return { subject: `Nuova vendita (${shop}): ${pieces} ${pieces === 1 ? 'capo' : 'capi'} - ${euro(total)}`, html };
+}
 
 // Solo chi ha fatto l'accesso all'app ed è stato approvato può inviare email ed emettere scontrini.
 // Il token viene controllato da Firestore leggendo il profilo dell'utente: se non è valido la lettura fallisce.
@@ -56,9 +116,10 @@ const requireActiveUser: express.RequestHandler = async (req, res, next) => {
 };
 
 app.post('/api/send-sale-mail', requireActiveUser, async (req, res) => {
-  const { product, sale } = req.body;
+  const { product, sale, items } = req.body;
+  const cart = isCart(items) ? items : null;
 
-  if (!product || !sale) {
+  if ((!product && !cart) || !sale) {
     return res.status(400).json({
       success: false,
       message: 'Parametri "product" e "sale" richiesti.',
@@ -69,7 +130,7 @@ app.post('/api/send-sale-mail', requireActiveUser, async (req, res) => {
   const emailFrom = process.env.EMAIL_FROM || 'T-Shirt Shop <onboarding@resend.dev>';
   const emailTo = process.env.EMAIL_TO;
 
-  console.log('[Email] Richiesta invio mail ricevuta per vendita di:', product.name);
+  console.log('[Email] Richiesta invio mail ricevuta per vendita di:', cart ? `carrello (${cart.length} righe)` : product.name);
 
   if (!resendApiKey || !emailTo) {
     console.warn('[Email] Credenziali non configurate. Salto invio email.');
@@ -80,7 +141,32 @@ app.post('/api/send-sale-mail', requireActiveUser, async (req, res) => {
     });
   }
 
+  // Invia con Resend il messaggio già composto.
+  const send = async (subject: string, html: string) => {
+    const resendResponse = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: emailFrom, to: [emailTo], subject, html }),
+    });
+
+    if (!resendResponse.ok) {
+      const errText = await resendResponse.text();
+      throw new Error(`Resend ha risposto ${resendResponse.status}: ${errText}`);
+    }
+
+    console.log('[Email] Email inviata correttamente a:', emailTo);
+    return res.status(200).json({ success: true, message: 'Email inviata con successo.' });
+  };
+
   try {
+    if (cart) {
+      const mail = cartMail(cart, sale);
+      return await send(mail.subject, mail.html);
+    }
+
     const paymentMethodText = sale.paymentMethod === 'contanti' ? '💵 Contanti' : '💳 Carta';
     const variantText = sale.variantKey ? String(sale.variantKey).replace('-', ' / ').toUpperCase() : 'Nessuna variante';
     const saleDate = sale.createdAt ? new Date(sale.createdAt) : new Date();
@@ -156,27 +242,10 @@ app.post('/api/send-sale-mail', requireActiveUser, async (req, res) => {
       </html>
     `;
 
-    const resendResponse = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: emailFrom,
-        to: [emailTo],
-        subject: `Nuova vendita (${sale.shopName || 'Alvares Shop'}): ${product.name} - €${Number(sale.totalPrice).toFixed(2)}`,
-        html: htmlContent,
-      }),
-    });
-
-    if (!resendResponse.ok) {
-      const errText = await resendResponse.text();
-      throw new Error(`Resend ha risposto ${resendResponse.status}: ${errText}`);
-    }
-
-    console.log('[Email] Email inviata correttamente a:', emailTo);
-    return res.status(200).json({ success: true, message: 'Email inviata con successo.' });
+    return await send(
+      `Nuova vendita (${sale.shopName || 'Alvares Shop'}): ${product.name} - €${Number(sale.totalPrice).toFixed(2)}`,
+      htmlContent
+    );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[Email] Errore nell'invio dell'email:", error);
@@ -192,9 +261,11 @@ const emittedBySale = new Map<string, ReceiptResult>();
 const inFlightBySale = new Map<string, Promise<ReceiptResult>>();
 
 app.post('/api/emit-receipt', requireActiveUser, async (req, res) => {
-  const { product, sale, saleId } = req.body;
+  const { product, sale, saleId, items } = req.body;
+  // Il carrello della cassa manda "items"; la vendita singola manda "product".
+  const cart = isCart(items) ? items : null;
 
-  if (!product || !sale) {
+  if ((!product && !cart) || !sale) {
     return res.status(400).json({
       success: false,
       message: 'Parametri "product" e "sale" richiesti.',
@@ -227,7 +298,9 @@ app.post('/api/emit-receipt', requireActiveUser, async (req, res) => {
   // Va impostato esplicitamente BILLY_TEST_MODE=false su Render per passare all'invio reale.
   const testMode = process.env.BILLY_TEST_MODE !== 'false';
 
-  console.log(`[Scontrino] Richiesta emissione per vendita di: ${product.name} ${testMode ? '(TEST)' : '(REALE)'}`);
+  console.log(
+    `[Scontrino] Richiesta emissione per vendita di: ${cart ? `carrello (${cart.length} righe)` : product.name} ${testMode ? '(TEST)' : '(REALE)'}`
+  );
 
   if (!codiceLicenza || !aeUser || !aePassword || !aePin) {
     console.warn('[Scontrino] Credenziali Billy Connect non configurate. Salto emissione scontrino.');
@@ -239,10 +312,11 @@ app.post('/api/emit-receipt', requireActiveUser, async (req, res) => {
   }
 
   const emit = async (): Promise<ReceiptResult> => {
-    const quantity = Number(sale.quantity) || 0;
-    const unitPrice = Number(sale.unitPrice) || 0;
-    const totalGross = quantity * unitPrice;
-    const aliquota = product.aliquotaIva || '22';
+    // Una riga per capo venduto; la vendita singola è un carrello di una riga sola.
+    const lines = cart ?? [
+      { quantity: Number(sale.quantity) || 0, unitPrice: Number(sale.unitPrice) || 0, aliquotaIva: product.aliquotaIva },
+    ];
+    const totalGross = grossCents(lines) / 100;
     const descrizione = 'Merchandising';
 
     const payload = {
@@ -257,17 +331,15 @@ app.post('/api/emit-receipt', requireActiveUser, async (req, res) => {
         ae_pin: aePin,
       },
       dati: {
-        righe: [
-          {
-            quantita: String(quantity),
-            descrizione,
-            importoUnitario: unitPrice.toFixed(2),
-            sconto: '0.00',
-            aliquota: String(aliquota),
-            omaggio: false,
-            idReparto: 0,
-          },
-        ],
+        righe: lines.map((line) => ({
+          quantita: String(line.quantity),
+          descrizione,
+          importoUnitario: line.unitPrice.toFixed(2),
+          sconto: '0.00',
+          aliquota: String(line.aliquotaIva || '22'),
+          omaggio: false,
+          idReparto: 0,
+        })),
         pagamenti: [
           {
             // 1 = contanti, 2 = pagamento elettronico (vedi documentazione Billy Connect)

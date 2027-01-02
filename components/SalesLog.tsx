@@ -27,6 +27,12 @@ function receiptView(sale: Sale): ReceiptView {
   return 'unknown';
 }
 
+/** Scontrini da controllare: un carrello conta una volta sola. */
+export function missingReceiptCount(sales: Sale[], receiptsEnabled: boolean): number {
+  const failed = sales.filter((s) => (receiptsEnabled || s.receiptStatus) && receiptView(s) === 'failed');
+  return new Set(failed.map((s) => s.orderId || s.id)).size;
+}
+
 export default function SalesLog({ sales, isAdmin, onCancelSale, onEmitReceipt, onMarkEmitted, receiptsEnabled }: SalesLogProps) {
   // Negozio con scontrini spenti: le vendite senza stato non richiedono lo scontrino.
   const viewOf = (sale: Sale): ReceiptView =>
@@ -36,7 +42,8 @@ export default function SalesLog({ sales, isAdmin, onCancelSale, onEmitReceipt, 
   const [markId, setMarkId] = useState<string | null>(null);
   const [markNumber, setMarkNumber] = useState('');
 
-  const missingReceipts = sales.filter((s) => viewOf(s) === 'failed').length;
+  const missingReceipts = missingReceiptCount(sales, receiptsEnabled);
+  const orderSize = (sale: Sale) => (sale.orderId ? sales.filter((s) => s.orderId === sale.orderId).length : 1);
 
   return (
     <div>
@@ -94,6 +101,11 @@ export default function SalesLog({ sales, isAdmin, onCancelSale, onEmitReceipt, 
                     {sale.productName}
                     {sale.variantKey && (
                       <span className="text-slate-400 dark:text-night-500 font-medium"> · {sale.variantKey.replace('-', ' / ')}</span>
+                    )}
+                    {orderSize(sale) > 1 && (
+                      <span className="block text-[11px] font-semibold text-slate-400 dark:text-night-500">
+                        Carrello con {orderSize(sale)} righe · un solo scontrino
+                      </span>
                     )}
                   </td>
                   <td className="px-4 py-3 text-right font-extrabold text-slate-700 dark:text-night-200">{sale.quantity}</td>
@@ -199,7 +211,8 @@ export default function SalesLog({ sales, isAdmin, onCancelSale, onEmitReceipt, 
                             (confirmReceiptId === sale.id ? (
                               <div className="flex flex-col gap-1">
                                 <span className="text-[11px] font-semibold text-slate-500 dark:text-night-400 max-w-[200px] leading-tight">
-                                  Emette uno scontrino fiscale reale. Controlla prima su Billy che non esista già.
+                                  Emette uno scontrino fiscale reale
+                                  {orderSize(sale) > 1 ? ' per tutto il carrello' : ''}. Controlla prima su Billy che non esista già.
                                 </span>
                                 <div className="flex gap-2">
                                   <button

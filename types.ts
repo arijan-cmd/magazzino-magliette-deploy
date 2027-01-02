@@ -54,6 +54,7 @@ export type PaymentMethod = 'contanti' | 'carta';
 
 export interface Sale {
   id: string;
+  orderId?: string; // righe vendute insieme in cassa: un solo pagamento e un solo scontrino
   productId: string;
   productName: string;
   variantKey: string | null;

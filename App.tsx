@@ -25,7 +25,9 @@ import ProductForm, { ProductFormValues, ProductImagesInput } from './components
 import StockMovementForm from './components/StockMovementForm';
 import StockMovementsLog from './components/StockMovementsLog';
 import SaleForm from './components/SaleForm';
-import SalesLog from './components/SalesLog';
+import SalesLog, { missingReceiptCount } from './components/SalesLog';
+import CashRegister, { CartNotice } from './components/CashRegister';
+import { CartLine, cartIsFull, describeItem, lineId, loadCart, productVariantKeys, saveCart, splitCommission, stockOf } from './utils/cart';
 import UsersSettings from './components/UsersSettings';
 import ShopsOverview from './components/ShopsOverview';
 import PendingScreen from './components/PendingScreen';
@@ -67,6 +69,18 @@ function ReportsLoadingFallback({ label = 'Caricamento report...' }: { label?: s
     </div>
   );
 }
+
+type PosTab = 'cart' | 'single' | 'history';
+
+// Riga dello scontrino di un carrello, come la riceve il servizio su Render.
+const receiptItem = (product: Product, line: { variantKey: string | null; quantity: number; unitPrice: number }) => ({
+  name: product.name,
+  sku: product.sku,
+  aliquotaIva: product.aliquotaIva,
+  variantKey: line.variantKey,
+  quantity: line.quantity,
+  unitPrice: line.unitPrice,
+});
 
 async function ensureUserProfile(fbUser: FirebaseUser): Promise<AppUser> {
   const userRef = doc(db, 'users', fbUser.uid);
@@ -110,6 +124,13 @@ export default function App() {
   const [blankGarments, setBlankGarments] = useState<BlankGarment[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const [posTab, setPosTab] = useState<PosTab>('cart');
+  const [cartState, setCartState] = useState<{ key: string; lines: CartLine[] }>({ key: '', lines: [] });
+  const [cartNotice, setCartNotice] = useState<CartNotice | null>(null);
+  const [pickerId, setPickerId] = useState<string | null>(null);
+  const [checkingOut, setCheckingOut] = useState(false);
+  const checkoutBusyRef = useRef(false);
+
   const [selectedShopId, setSelectedShopId] = useState(MAIN_SHOP.id); // usato solo dal proprietario
   const [shopDocs, setShopDocs] = useState<Shop[]>([]); // documenti "shops" visibili all'utente
   const [loadedShopId, setLoadedShopId] = useState<string | null>(null); // negozio di cui sono arrivati i prodotti
@@ -131,6 +152,15 @@ export default function App() {
   const canManageStock = active && (user?.role === 'admin' || user?.role === 'staff');
   const path = useCallback((name: string) => shopPath(shopId, name), [shopId]);
 
+  // Il carrello della cassa: uno per negozio e per utente.
+  const cartKey = user ? `cassa:${shopId}:${user.uid}` : '';
+  const cartLines = cartState.key === cartKey ? cartState.lines : loadCart(cartKey);
+  const updateCart = (change: (lines: CartLine[]) => CartLine[]) =>
+    setCartState((prev) => ({ key: cartKey, lines: change(prev.key === cartKey ? prev.lines : cartLines) }));
+  useEffect(() => {
+    if (cartState.key) saveCart(cartState.key, cartState.lines);
+  }, [cartState]);
+
   useEffect(() => {
     if (!isFirebaseConfigured) {
       setAuthLoading(false);
@@ -150,6 +180,9 @@ export default function App() {
         setSelectedShopId(MAIN_SHOP.id);
         setEditingProduct(null);
         setPendingSale(null);
+        setPosTab('cart');
+        setCartNotice(null);
+        setPickerId(null);
         // Il proprietario parte dalla pagina con tutti i negozi; gli altri entrano diretti nel loro.
         setActiveView(isOwner(profile) && !readPendingLink() ? ViewType.SHOPS : ViewType.DASHBOARD);
         setUser(profile);
@@ -272,6 +305,8 @@ export default function App() {
     setSelectedShopId(id);
     setEditingProduct(null);
     setPendingSale(null);
+    setCartNotice(null);
+    setPickerId(null);
     setActionError(null);
     setActiveView(view);
   }, []);
@@ -286,13 +321,65 @@ export default function App() {
     }
   }, []);
 
+  const inCart = activeView === ViewType.POS && posTab === 'cart';
+  // In cassa il problema compare sopra il carrello, altrove nell'avviso in alto.
+  const reportScan = (text: string) => (inCart ? setCartNotice({ text, bad: true }) : setActionError(text));
+
+  const blockedByCheckout = () => {
+    if (!checkoutBusyRef.current) return false;
+    setCartNotice({ text: 'Sto registrando la vendita: rileggi il capo tra un attimo.', bad: true });
+    return true;
+  };
+
+  const addToCart = (product: Product, key: string | null) => {
+    if (blockedByCheckout()) return;
+    const keys = productVariantKeys(product);
+    const variant = keys.length > 0 ? key : null;
+    if (keys.length > 0 && !variant) {
+      if (product.quantity > 0) setPickerId(product.id);
+      else setCartNotice({ text: `Esaurito: ${product.name} non aggiunto.`, bad: true });
+      return;
+    }
+    const label = describeItem(product.name, variant);
+    const id = lineId({ productId: product.id, variantKey: variant });
+    const stock = stockOf(product, variant);
+    const current = cartLines.find((l) => lineId(l) === id)?.quantity ?? 0;
+    if (stock <= 0) {
+      setCartNotice({ text: `Esaurito: ${label} non aggiunto.`, bad: true });
+      return;
+    }
+    if (current >= stock) {
+      setCartNotice({ text: `In magazzino ce ne sono solo ${stock}: ${label} è già tutto nel carrello.`, bad: true });
+      return;
+    }
+    if (cartIsFull(cartLines, product.id, variant)) {
+      setCartNotice({ text: `Carrello pieno: incassa questo e continua con un secondo scontrino. Non aggiunto: ${label}.`, bad: true });
+      return;
+    }
+    updateCart((lines) =>
+      lines.some((l) => lineId(l) === id)
+        ? lines.map((l) => (lineId(l) === id ? { ...l, quantity: l.quantity + 1 } : l))
+        : [...lines, { productId: product.id, variantKey: variant, quantity: 1 }]
+    );
+    setCartNotice({ text: `Aggiunto: ${label}${current ? ` (${current + 1} pezzi)` : ''}`, bad: false, lineId: id });
+  };
+
+  const setCartQuantity = (line: CartLine, quantity: number) => {
+    if (blockedByCheckout()) return;
+    const id = lineId(line);
+    updateCart((lines) =>
+      quantity <= 0 ? lines.filter((l) => lineId(l) !== id) : lines.map((l) => (lineId(l) === id ? { ...l, quantity } : l))
+    );
+    setCartNotice(null);
+  };
+
   useEffect(() => {
     if (!pendingLink || !active || loadedShopId !== shopId) return;
     if (pendingLink.shopId !== shopId) {
       if (owner && shops.some((s) => s.id === pendingLink.shopId)) {
         openShop(pendingLink.shopId);
       } else if (!owner) {
-        setActionError('Questa etichetta è di un altro negozio.');
+        reportScan('Questa etichetta è di un altro negozio.');
         setPendingLink(null);
       }
       return;
@@ -301,22 +388,29 @@ export default function App() {
     const wanted = pendingLink.sku.trim().toLowerCase();
     const product = products.find((p) => p.sku.trim().toLowerCase() === wanted);
     if (!product) {
-      setActionError(`Prodotto non trovato per il codice letto (${pendingLink.sku}).`);
+      reportScan(`Prodotto non trovato per il codice letto (${pendingLink.sku}).`);
       return;
     }
     const target = pendingLink.variante?.trim().toLowerCase();
-    const variantKeyValue = target ? Object.keys(product.variants).find((k) => k.toLowerCase() === target) ?? null : null;
-    const available = variantKeyValue ? product.variants[variantKeyValue] || 0 : product.quantity;
-    if (available <= 0) {
-      setActionError(
-        `Esaurito: ${product.name}${variantKeyValue ? ` (${variantKeyValue.replace('-', ' / ')})` : ''} non è disponibile in magazzino.`
-      );
+    const variantKeyValue = target
+      ? [...productVariantKeys(product), ...Object.keys(product.variants)].find((k) => k.toLowerCase() === target) ?? null
+      : null;
+    setActionError(null);
+
+    // Solo se si sta usando la "Vendita singola" la lettura compila quel modulo; altrimenti va nel carrello.
+    if (!(activeView === ViewType.POS && posTab === 'single')) {
+      setActiveView(ViewType.POS);
+      setPosTab('cart');
+      addToCart(product, variantKeyValue);
       return;
     }
-    setActionError(null);
+    const available = variantKeyValue ? product.variants[variantKeyValue] || 0 : product.quantity;
+    if (available <= 0) {
+      setActionError(`Esaurito: ${describeItem(product.name, variantKeyValue)} non è disponibile in magazzino.`);
+      return;
+    }
     scanCounterRef.current += 1;
     setPendingSale({ productId: product.id, variantKey: variantKeyValue, scanNonce: scanCounterRef.current });
-    setActiveView(ViewType.POS);
   }, [pendingLink, active, owner, loadedShopId, shopId, products, shopDocs, openShop]);
 
   // Pistola lettore QR: il codice è l'indirizzo dell'etichetta (…?vendi=SKU&variante=Colore-Taglia) oppure il solo SKU
@@ -349,7 +443,7 @@ export default function App() {
         const labelShopId = skuText === null ? shopId : negozioText || MAIN_SHOP.id;
         if (labelShopId !== shopId) {
           if (!owner) {
-            setActionError('Questa etichetta è di un altro negozio.');
+            reportScan('Questa etichetta è di un altro negozio.');
             return true;
           }
           if (!shops.some((s) => s.id === labelShopId)) continue;
@@ -366,12 +460,18 @@ export default function App() {
         return true;
       }
       if (missing !== null) {
-        setActionError(`Prodotto non trovato per il codice letto (${missing}).`);
+        reportScan(`Prodotto non trovato per il codice letto (${missing}).`);
+        return true;
+      }
+      // In cassa un codice sconosciuto non deve "premere Invio" sul pulsante rimasto selezionato (es. Incassa).
+      const focused = document.activeElement;
+      if (inCart && !(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
+        reportScan('Codice non riconosciuto.');
         return true;
       }
       return false; // testo qualunque: lo lascio al campo in cui si stava scrivendo
     },
-    [products, shopId, owner, shopDocs, openShop]
+    [products, shopId, owner, shopDocs, openShop, inCart]
   );
   useBarcodeScanner(handleScan, active && (products.length > 0 || owner));
 
@@ -497,24 +597,16 @@ export default function App() {
 
   const emitReceipt = useCallback(
     async (
-      saleId: string,
-      product: Product,
-      sale: {
-        variantKey: string | null;
-        quantity: number;
-        unitPrice: number;
-        commission: number;
-        paymentMethod: PaymentMethod;
-        totalPrice: number;
-        userName: string;
-        createdAt: string;
-        shopName: string;
-      }
+      saleIds: string[], // le righe di vendita coperte da questo scontrino
+      receiptId: string, // chiave anti-doppione: id della vendita o del carrello
+      body: Record<string, unknown>,
+      label: string
     ) => {
-      const saleRef = doc(db, path('sales'), saleId);
       // Restituisce true se lo stato è stato salvato su Firestore.
       const setStatus = (patch: Record<string, unknown>): Promise<boolean> =>
-        updateDoc(saleRef, { ...patch, receiptUpdatedAt: new Date().toISOString() }).then(
+        Promise.all(
+          saleIds.map((id) => updateDoc(doc(db, path('sales'), id), { ...patch, receiptUpdatedAt: new Date().toISOString() }))
+        ).then(
           () => true,
           (err) => {
             console.warn('[Scontrino] Impossibile salvare lo stato dello scontrino:', err);
@@ -530,7 +622,7 @@ export default function App() {
         const res = await fetch(RECEIPT_API_URL, {
           method: 'POST',
           headers: await serviceHeaders(),
-          body: JSON.stringify({ product, sale, saleId }),
+          body: JSON.stringify({ ...body, saleId: receiptId }),
           signal: controller.signal,
         });
         const json = (await res.json().catch(() => null)) as {
@@ -548,7 +640,7 @@ export default function App() {
           });
           if (!saved) {
             setActionError(
-              `Scontrino EMESSO${json.numeroDocumento ? ` (${json.numeroDocumento})` : ''} per "${product.name}", ma non sono riuscito a salvarne lo stato. NON riprovare: in Vendite usa "Già emesso".`
+              `Scontrino EMESSO${json.numeroDocumento ? ` (${json.numeroDocumento})` : ''} per ${label}, ma non sono riuscito a salvarne lo stato. NON riprovare: in Vendite usa "Già emesso".`
             );
           }
         } else {
@@ -563,8 +655,8 @@ export default function App() {
         await setStatus({ receiptStatus: 'failed', receiptError: message.slice(0, 300) });
         setActionError(
           aborted
-            ? `Scontrino per "${product.name}": ${message}`
-            : `Scontrino NON emesso per "${product.name}": ${message} Riprova dalla sezione Vendite.`
+            ? `Scontrino per ${label}: ${message}`
+            : `Scontrino NON emesso per ${label}: ${message} Riprova da Vendite → Storico vendite.`
         );
       } finally {
         clearTimeout(timeout);
@@ -573,43 +665,94 @@ export default function App() {
     [path]
   );
 
+  // Segna più righe di vendita come già coperte da uno scontrino.
+  const saveEmitted = useCallback(
+    async (saleIds: string[], receiptNumber: string | null, receiptTest: boolean) => {
+      try {
+        await Promise.all(
+          saleIds.map((id) =>
+            updateDoc(doc(db, path('sales'), id), {
+              receiptStatus: 'emitted',
+              receiptNumber,
+              receiptTest,
+              receiptError: null,
+              receiptUpdatedAt: new Date().toISOString(),
+            })
+          )
+        );
+      } catch (err) {
+        console.warn('[Scontrino] Impossibile segnare lo scontrino come emesso:', err);
+        setActionError('Non sono riuscito a salvare lo stato dello scontrino. Riprova tra poco.');
+      }
+    },
+    [path]
+  );
+
   const retryReceipt = useCallback(
     (sale: Sale) => {
-      const product = products.find((p) => p.id === sale.productId);
-      if (!product) {
-        setActionError('Impossibile emettere lo scontrino: il prodotto non esiste più.');
+      // Una vendita fatta in cassa ha un solo scontrino per tutto il carrello.
+      const order = sale.orderId ? sales.filter((s) => s.orderId === sale.orderId) : [sale];
+      const issued = order.find((s) => s.receiptStatus === 'emitted');
+      if (sale.orderId && issued) {
+        void saveEmitted(
+          order.filter((s) => s.receiptStatus !== 'emitted').map((s) => s.id),
+          issued.receiptNumber ?? null,
+          !!issued.receiptTest
+        );
         return;
       }
-      void emitReceipt(sale.id, product, {
-        variantKey: sale.variantKey,
-        quantity: sale.quantity,
-        unitPrice: sale.unitPrice,
-        commission: sale.commission,
+      const found = order.flatMap((s) => {
+        const product = products.find((p) => p.id === s.productId);
+        return product ? [{ product, line: s }] : [];
+      });
+      if (found.length !== order.length) {
+        setActionError('Impossibile emettere lo scontrino: un prodotto della vendita non esiste più.');
+        return;
+      }
+      const info = {
         paymentMethod: sale.paymentMethod,
-        totalPrice: sale.totalPrice,
         userName: sale.userName,
         createdAt: sale.createdAt,
         shopName,
-      });
+      };
+      if (sale.orderId) {
+        void emitReceipt(
+          order.map((s) => s.id),
+          sale.orderId,
+          { items: found.map((f) => receiptItem(f.product, f.line)), sale: info },
+          'il carrello'
+        );
+        return;
+      }
+      const { product } = found[0];
+      void emitReceipt(
+        [sale.id],
+        sale.id,
+        {
+          product,
+          sale: {
+            ...info,
+            variantKey: sale.variantKey,
+            quantity: sale.quantity,
+            unitPrice: sale.unitPrice,
+            commission: sale.commission,
+            totalPrice: sale.totalPrice,
+          },
+        },
+        `"${product.name}"`
+      );
     },
-    [products, emitReceipt, shopName]
+    [products, sales, emitReceipt, saveEmitted, shopName]
   );
 
   // Segna come emesso uno scontrino che esiste già su Billy ma il cui esito non è stato salvato (nessuna nuova emissione).
-  const markReceiptEmitted = useCallback(async (sale: Sale, numeroDocumento: string) => {
-    try {
-      await updateDoc(doc(db, path('sales'), sale.id), {
-        receiptStatus: 'emitted',
-        receiptNumber: numeroDocumento.trim() || null,
-        receiptTest: false,
-        receiptError: null,
-        receiptUpdatedAt: new Date().toISOString(),
-      });
-    } catch (err) {
-      console.warn('[Scontrino] Impossibile segnare lo scontrino come emesso:', err);
-      setActionError('Non sono riuscito a salvare lo stato dello scontrino. Riprova tra poco.');
-    }
-  }, [path]);
+  const markReceiptEmitted = useCallback(
+    (sale: Sale, numeroDocumento: string) => {
+      const order = sale.orderId ? sales.filter((s) => s.orderId === sale.orderId) : [sale];
+      void saveEmitted(order.map((s) => s.id), numeroDocumento.trim() || null, false);
+    },
+    [sales, saveEmitted]
+  );
 
   const sellProduct = useCallback(
     (input: {
@@ -695,12 +838,123 @@ export default function App() {
             .catch((err) => console.warn('[Email] Invio notifica vendita non riuscito:', err));
 
           if (input.paymentMethod === 'carta' && receiptsEnabled) {
-            void emitReceipt(saleRef.id, productSnapshot, salePayload);
+            const sold: Product = productSnapshot;
+            void emitReceipt([saleRef.id], saleRef.id, { product: sold, sale: salePayload }, `"${sold.name}"`);
           }
         }
       }),
     [runAction, user, emitReceipt, path, shopName, receiptsEnabled]
   );
+
+  const checkoutCart = async ({ commission, paymentMethod }: { commission: number; paymentMethod: PaymentMethod }) => {
+    if (checkoutBusyRef.current) return false;
+    const lines = cartLines.flatMap((line) => {
+      const product = products.find((p) => p.id === line.productId);
+      return product ? [{ ...line, unitPrice: product.salePrice }] : [];
+    });
+    if (lines.length === 0) return false;
+    checkoutBusyRef.current = true;
+    setCheckingOut(true);
+    let completed = false;
+
+    await runAction(async () => {
+      if (!user) throw new Error('Devi accedere per registrare una vendita.');
+      const salesRef = collection(db, path('sales'));
+      const orderId = doc(salesRef).id;
+      const saleRefs = lines.map(() => doc(salesRef));
+      const movementRefs = lines.map(() => doc(collection(db, path('stockMovements'))));
+      const nowIso = new Date().toISOString();
+      const gross = lines.map((l) => Math.round(l.unitPrice * 100) * l.quantity);
+      const shares = splitCommission(gross, Math.round(commission * 100));
+      const withReceipt = paymentMethod === 'carta' && receiptsEnabled;
+      let sold = new Map<string, Product>();
+
+      try {
+        // Tutto o niente: se un solo capo non è più disponibile non viene registrato nulla.
+        await runTransaction(db, async (tx) => {
+          const stock = new Map<string, Product>();
+          for (const id of new Set(lines.map((l) => l.productId))) {
+            const snap = await tx.get(doc(db, path('products'), id));
+            if (!snap.exists()) throw new Error('Un capo del carrello non esiste più.');
+            const p = snap.data() as Product;
+            stock.set(id, { ...p, id, variants: { ...p.variants } });
+          }
+          for (const line of lines) {
+            const p = stock.get(line.productId)!;
+            const missing = `Scorta insufficiente per ${describeItem(p.name, line.variantKey)}.`;
+            if (line.variantKey) {
+              const current = p.variants[line.variantKey] || 0;
+              if (current < line.quantity) throw new Error(missing);
+              p.variants[line.variantKey] = current - line.quantity;
+            }
+            if (p.quantity < line.quantity) throw new Error(missing);
+            p.quantity -= line.quantity;
+          }
+          stock.forEach((p, id) =>
+            tx.update(doc(db, path('products'), id), { quantity: p.quantity, variants: p.variants, updatedAt: nowIso })
+          );
+          lines.forEach((line, i) => {
+            const p = stock.get(line.productId)!;
+            const sale: Omit<Sale, 'id'> = {
+              orderId,
+              productId: line.productId,
+              productName: p.name,
+              variantKey: line.variantKey,
+              quantity: line.quantity,
+              unitPrice: line.unitPrice,
+              commission: shares[i] / 100,
+              paymentMethod,
+              totalPrice: (gross[i] - shares[i]) / 100,
+              userId: user.uid,
+              userName: user.displayName,
+              createdAt: nowIso,
+              ...(withReceipt ? { receiptStatus: 'pending' as const } : {}),
+            };
+            tx.set(saleRefs[i], sale);
+            const movement: Omit<StockMovement, 'id'> = {
+              productId: line.productId,
+              productName: p.name,
+              variantKey: line.variantKey,
+              type: 'sale',
+              quantity: line.quantity,
+              reason: 'Vendita',
+              relatedSaleId: saleRefs[i].id,
+              relatedGarmentId: null,
+              reversesMovementId: null,
+              userId: user.uid,
+              userName: user.displayName,
+              createdAt: nowIso,
+            };
+            tx.set(movementRefs[i], movement);
+          });
+          sold = stock;
+        });
+      } catch (err) {
+        setCartNotice({ text: `Vendita non registrata. ${(err as Error)?.message || ''}`.trim(), bad: true });
+        throw err;
+      }
+
+      completed = true;
+      updateCart(() => []);
+      setCartNotice(null);
+
+      const items = lines.map((line) => receiptItem(sold.get(line.productId)!, line));
+      const info = { paymentMethod, userName: user.displayName, createdAt: nowIso, shopName };
+      const net = gross.reduce((sum, g) => sum + g, 0) / 100 - commission;
+      const emailBody = JSON.stringify({ items, sale: { ...info, commission, totalPrice: net } });
+      serviceHeaders()
+        .then((headers) => fetch(EMAIL_API_URL, { method: 'POST', headers, body: emailBody }))
+        .catch((err) => console.warn('[Email] Invio notifica vendita non riuscito:', err));
+
+      if (withReceipt) {
+        void emitReceipt(saleRefs.map((r) => r.id), orderId, { items, sale: info }, 'il carrello');
+      }
+    });
+
+    checkoutBusyRef.current = false;
+    setCheckingOut(false);
+    return completed;
+  };
 
   const cancelSale = useCallback(
     (sale: Sale) =>
@@ -943,6 +1197,7 @@ export default function App() {
 
   const goToQuickSell = (productId: string) => {
     setPendingSale({ productId, variantKey: null });
+    setPosTab('single');
     setActiveView(ViewType.POS);
   };
 
@@ -1034,26 +1289,85 @@ export default function App() {
             <StockMovementsLog movements={movements} isAdmin={isAdmin} onCancelTransfer={cancelBlankGarmentTransfer} />
           </div>
         ) : null;
-      case ViewType.POS:
+      case ViewType.POS: {
+        const missing = missingReceiptCount(sales, receiptsEnabled);
+        const tabs: { id: PosTab; label: string }[] = [
+          { id: 'cart', label: 'Cassa' },
+          { id: 'single', label: 'Vendita singola' },
+          { id: 'history', label: 'Storico vendite' },
+        ];
         return (
-          <div className="space-y-8">
-            <SaleForm
-              products={products}
-              onSell={sellProduct}
-              initialProductId={pendingSale?.productId ?? null}
-              initialVariantKey={pendingSale?.variantKey ?? null}
-              scanNonce={pendingSale?.scanNonce}
-            />
-            <SalesLog
-              sales={sales}
-              isAdmin={isAdmin}
-              onCancelSale={cancelSale}
-              onEmitReceipt={retryReceipt}
-              onMarkEmitted={markReceiptEmitted}
-              receiptsEnabled={receiptsEnabled}
-            />
+          <div className="space-y-5">
+            <div className="flex gap-1 bg-slate-100 dark:bg-night-900 p-1 rounded-xl w-full sm:w-fit">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={posTab === tab.id}
+                  onClick={() => {
+                    setPosTab(tab.id);
+                    setPendingSale(null);
+                    setCartNotice(null);
+                  }}
+                  className={`flex-1 sm:flex-none min-h-11 px-2 sm:px-4 rounded-lg text-xs sm:text-sm font-bold leading-tight ${
+                    posTab === tab.id
+                      ? 'bg-white dark:bg-night-700 text-slate-900 dark:text-white shadow-card'
+                      : 'text-slate-500 dark:text-night-400'
+                  }`}
+                >
+                  {tab.label}
+                  {tab.id === 'history' && missing > 0 && (
+                    <span className="ml-1.5 inline-flex min-w-5 h-5 px-1 items-center justify-center rounded-full bg-red-600 text-white text-[11px] align-middle">
+                      {missing}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            {posTab === 'cart' && (
+              <CashRegister
+                key={shopId}
+                products={products}
+                lines={cartLines}
+                notice={cartNotice}
+                busy={checkingOut}
+                receiptsEnabled={receiptsEnabled}
+                pickerId={pickerId}
+                onPick={setPickerId}
+                onAdd={addToCart}
+                onSetQuantity={setCartQuantity}
+                onClear={() => {
+                  updateCart(() => []);
+                  setCartNotice(null);
+                }}
+                onCameraCode={(text) => {
+                  if (!handleScan([text])) reportScan('Codice non riconosciuto.');
+                }}
+                onCheckout={checkoutCart}
+              />
+            )}
+            {posTab === 'single' && (
+              <SaleForm
+                products={products}
+                onSell={sellProduct}
+                initialProductId={pendingSale?.productId ?? null}
+                initialVariantKey={pendingSale?.variantKey ?? null}
+                scanNonce={pendingSale?.scanNonce}
+              />
+            )}
+            {posTab === 'history' && (
+              <SalesLog
+                sales={sales}
+                isAdmin={isAdmin}
+                onCancelSale={cancelSale}
+                onEmitReceipt={retryReceipt}
+                onMarkEmitted={markReceiptEmitted}
+                receiptsEnabled={receiptsEnabled}
+              />
+            )}
           </div>
         );
+      }
       case ViewType.REPORTS:
         return (
           <Suspense fallback={<ReportsLoadingFallback />}>
