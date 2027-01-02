@@ -16,6 +16,7 @@ import {
   ShoppingBag,
   QrCode,
 } from '@phosphor-icons/react';
+import PrintLabelsDialog from './PrintLabelsDialog';
 import { formatCurrency, sortSizes, variantKey } from '../constants';
 import { MovementType, Product, Sale } from '../types';
 
@@ -138,7 +139,6 @@ function ProductCard({
   onAdjustVariant,
   onQuickSell,
   onPrintLabel,
-  printingId,
 }: {
   product: Product;
   soldCount: number;
@@ -151,7 +151,6 @@ function ProductCard({
   onAdjustVariant: InventoryTableProps['onAdjustVariant'];
   onQuickSell: (productId: string) => void;
   onPrintLabel: (product: Product) => void;
-  printingId: string | null;
 }) {
   const status = getStockStatus(product);
   const hasVariants = product.sizes.length > 0 && product.colors.length > 0;
@@ -256,7 +255,7 @@ function ProductCard({
               {canManageStock && (
                 <button
                   onClick={() => onPrintLabel(product)}
-                  disabled={printingId === product.id || product.quantity === 0}
+                  disabled={product.quantity === 0}
                   className="p-2 text-slate-400 dark:text-night-500 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 rounded-lg transition-colors disabled:opacity-40 disabled:pointer-events-none"
                   title="Stampa etichetta"
                 >
@@ -333,21 +332,7 @@ export default function InventoryTable({
   const [expandedProducts, setExpandedProducts] = useState<Set<string>>(new Set());
   const [expandedColors, setExpandedColors] = useState<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
-  const [printingId, setPrintingId] = useState<string | null>(null);
-  const [printError, setPrintError] = useState<string | null>(null);
-
-  const onPrintLabel = async (product: Product) => {
-    setPrintingId(product.id);
-    setPrintError(null);
-    try {
-      const { exportQrLabels } = await import('../utils/labelExport');
-      await exportQrLabels([product], shopId);
-    } catch (err) {
-      setPrintError((err as Error).message || "Errore nella generazione dell'etichetta.");
-    } finally {
-      setPrintingId(null);
-    }
-  };
+  const [labelProduct, setLabelProduct] = useState<Product | null>(null);
 
   const categories = useMemo(() => ['Tutte', ...Array.from(new Set(products.map((p) => p.category)))], [products]);
 
@@ -402,16 +387,8 @@ export default function InventoryTable({
         )}
       </div>
 
-      {printError && (
-        <div className="mb-5 bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-900/40 text-red-700 dark:text-red-400 text-sm font-semibold px-4 py-3 rounded-xl flex justify-between items-center shadow-softer">
-          <span>{printError}</span>
-          <button
-            onClick={() => setPrintError(null)}
-            className="font-bold ml-4 text-red-400 dark:text-red-500 hover:text-red-700 dark:hover:text-red-300 transition"
-          >
-            ×
-          </button>
-        </div>
+      {labelProduct && (
+        <PrintLabelsDialog products={[labelProduct]} shopId={shopId} onClose={() => setLabelProduct(null)} />
       )}
 
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
@@ -484,8 +461,7 @@ export default function InventoryTable({
                 onDelete={onDelete}
                 onAdjustVariant={onAdjustVariant}
                 onQuickSell={onQuickSell}
-                onPrintLabel={onPrintLabel}
-                printingId={printingId}
+                onPrintLabel={setLabelProduct}
               />
             ))}
           </div>
@@ -579,8 +555,8 @@ export default function InventoryTable({
                           <div className="flex justify-end gap-1">
                             {canManageStock && (
                               <button
-                                onClick={() => onPrintLabel(product)}
-                                disabled={printingId === product.id || product.quantity === 0}
+                                onClick={() => setLabelProduct(product)}
+                                disabled={product.quantity === 0}
                                 className="p-2 text-slate-400 dark:text-night-500 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 rounded-lg transition-colors disabled:opacity-40 disabled:pointer-events-none"
                                 title="Stampa etichetta"
                               >

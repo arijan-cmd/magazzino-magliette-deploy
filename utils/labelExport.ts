@@ -1,14 +1,19 @@
 import QRCode from 'qrcode';
 import JSZip from 'jszip';
 import { Product } from '../types';
-import { sortSizes, variantKey } from '../constants';
+import { variantKey } from '../constants';
 import { MAIN_SHOP } from './shops';
+import { LabelRow, labelRows } from './labelRows';
 
 // Etichetta 40x30mm alla risoluzione 203dpi della Phomemo M220 (~8 px/mm).
 const LABEL_WIDTH = 320;
 const LABEL_HEIGHT = 240;
 const QR_SIZE = 170;
 const MARGIN = 14;
+// La stampante ha un po' di gioco: il disegno è rimpicciolito e centrato, leggermente in alto.
+const SAFE_SCALE = 0.92;
+const OFFSET_X = 17;
+const OFFSET_Y = 5;
 
 interface LabelSpec {
   fileName: string;
@@ -106,9 +111,11 @@ async function renderLabelCanvas(spec: LabelSpec): Promise<HTMLCanvasElement> {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, LABEL_WIDTH, LABEL_HEIGHT);
   ctx.fillStyle = '#000000';
+  ctx.setTransform(SAFE_SCALE, 0, 0, SAFE_SCALE, OFFSET_X, OFFSET_Y);
+  ctx.imageSmoothingEnabled = false;
 
   // QR in alto a sinistra.
-  const qrDataUrl = await QRCode.toDataURL(spec.url, { margin: 0, width: QR_SIZE, color: { dark: '#000000', light: '#ffffff' } });
+  const qrDataUrl = await QRCode.toDataURL(spec.url, { margin: 0, width: Math.round(QR_SIZE * SAFE_SCALE), color: { dark: '#000000', light: '#ffffff' } });
   const qrImg = await loadImage(qrDataUrl);
   const qrTop = 14;
   ctx.drawImage(qrImg, MARGIN, qrTop, QR_SIZE, QR_SIZE);
@@ -178,38 +185,62 @@ function slugify(text: string): string {
   return text.replace(/[^a-zA-Z0-9_-]+/g, '-');
 }
 
-export async function exportQrLabels(products: Product[], shopId: string): Promise<void> {
-  const specs: LabelSpec[] = [];
+function specFor(row: LabelRow, shopId: string): LabelSpec {
+  const { product, colore, taglia } = row;
+  const key = colore && taglia ? variantKey(colore, taglia) : null;
+  return {
+    fileName: [product.sku, colore, taglia].filter((x): x is string => !!x).map(slugify).join('_'),
+    nome: product.name,
+    colore: colore ?? '-',
+    taglia: taglia ?? '-',
+    prezzo: product.salePrice,
+    url: buildSaleUrl(shopId, product.sku, key),
+  };
+}
 
-  products.forEach((p) => {
-    const hasVariants = p.sizes.length > 0 && p.colors.length > 0;
-    if (hasVariants) {
-      [...p.colors].sort((a, b) => a.localeCompare(b, 'it')).forEach((colore) =>
-        sortSizes(p.sizes).forEach((taglia) => {
-          const key = variantKey(colore, taglia);
-          const qty = p.variants[key] || 0;
-          if (qty <= 0) return;
-          specs.push({
-            fileName: `${slugify(p.sku)}_${slugify(colore)}_${slugify(taglia)}`,
-            nome: p.name,
-            colore,
-            taglia,
-            prezzo: p.salePrice,
-            url: buildSaleUrl(shopId, p.sku, key),
-          });
-        })
-      );
-    } else if (p.quantity > 0) {
-      specs.push({
-        fileName: slugify(p.sku),
-        nome: p.name,
-        colore: '-',
-        taglia: '-',
-        prezzo: p.salePrice,
-        url: buildSaleUrl(shopId, p.sku, null),
-      });
-    }
-  });
+// Pagina di stampa: un'etichetta da 40×30 mm per foglio, senza margini.
+export function printDocument(images: string[]): string {
+  return `<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Etichette QR</title><style>
+@page { size: 40mm 30mm; margin: 0 }
+html, body { margin: 0; padding: 0 }
+div { width: 40mm; height: 29.8mm; overflow: hidden; break-after: page; page-break-after: always }
+div:last-child { break-after: auto; page-break-after: auto }
+img { display: block; width: 40mm; height: 29.8mm }
+</style></head><body>${images.map((src) => `<div><img src="${src}" alt=""></div>`).join('')}</body></html>`;
+}
+
+/** Apre la finestra di stampa del computer con tutte le etichette richieste, nell'ordine dato. */
+export async function printQrLabels(requests: { row: LabelRow; copies: number }[], shopId: string): Promise<void> {
+  const images: string[] = [];
+  for (const { row, copies } of requests) {
+    if (copies <= 0) continue;
+    const image = (await renderLabelCanvas(specFor(row, shopId))).toDataURL('image/png');
+    for (let i = 0; i < copies; i += 1) images.push(image);
+  }
+  if (images.length === 0) throw new Error('Nessuna etichetta da stampare.');
+
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  if (!doc || !win) {
+    frame.remove();
+    throw new Error('Questo browser non permette la stampa diretta: scarica le immagini.');
+  }
+  doc.open();
+  doc.write(printDocument(images));
+  doc.close();
+  await Promise.all(Array.from(doc.images).map((img) => img.decode().catch(() => undefined)));
+  win.addEventListener('afterprint', () => setTimeout(() => frame.remove(), 500), { once: true });
+  setTimeout(() => frame.remove(), 10 * 60 * 1000);
+  win.focus();
+  win.print();
+}
+
+export async function exportQrLabels(products: Product[], shopId: string): Promise<void> {
+  const specs = labelRows(products).map((row) => specFor(row, shopId));
 
   if (specs.length === 0) {
     throw new Error('Nessuna variante con scorta disponibile da etichettare.');

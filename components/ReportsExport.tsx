@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FileArrowDown, FileCsv, ShareNetwork, TShirt } from '@phosphor-icons/react';
+import { FileArrowDown, FileCsv, Printer, ShareNetwork, TShirt } from '@phosphor-icons/react';
 import {
   buildBlankStockPDF,
   buildInventoryPDF,
@@ -12,7 +12,7 @@ import {
   sharePdf,
 } from '../utils/pdfExport';
 import { exportInventoryToCSV, exportSalesToCSV } from '../utils/csvExport';
-import { exportQrLabels } from '../utils/labelExport';
+import PrintLabelsDialog from './PrintLabelsDialog';
 import {
   PeriodPreset,
   periodRange,
@@ -265,20 +265,7 @@ export default function ReportsExport({ products, sales, blankGarments, isAdmin,
 
   // Etichette
   const [labelProductId, setLabelProductId] = useState('');
-  const [labelBusy, setLabelBusy] = useState(false);
-  const [labelError, setLabelError] = useState<string | null>(null);
-
-  const handleLabelsExport = async () => {
-    setLabelBusy(true);
-    setLabelError(null);
-    try {
-      await exportQrLabels(labelProductId ? products.filter((p) => p.id === labelProductId) : products, shopId);
-    } catch (err) {
-      setLabelError((err as Error).message || 'Errore nella generazione delle etichette.');
-    } finally {
-      setLabelBusy(false);
-    }
-  };
+  const [labelsOpen, setLabelsOpen] = useState(false);
 
   const tabs: { value: Tab; label: string }[] = [
     { value: 'sales', label: 'Vendite' },
@@ -534,8 +521,8 @@ export default function ReportsExport({ products, sales, blankGarments, isAdmin,
         <div className={`${cardClass} p-6 max-w-xl space-y-4`}>
           <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Etichette con QR</h3>
           <p className="text-sm text-slate-500 dark:text-night-400 leading-relaxed">
-            Etichette 40×30 mm per la stampante Phomemo, una per ogni variante disponibile. Scarica lo ZIP, estrailo sul telefono e
-            importa le immagini nell'app Phomemo. Scansionando il QR si apre la vendita già compilata.
+            Etichette 40×30 mm: stampale direttamente dal computer con la Phomemo M220 collegata, oppure scarica le immagini.
+            Scansionando il QR il capo entra nel carrello della cassa.
           </p>
           <label className="block text-xs font-bold text-slate-500 dark:text-night-400">
             Prodotto
@@ -548,15 +535,17 @@ export default function ReportsExport({ products, sales, blankGarments, isAdmin,
               ))}
             </select>
           </label>
-          {labelError && (
-            <p className="text-xs font-semibold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-500/10 border border-red-100 dark:border-red-900/40 rounded-lg px-3 py-2">
-              {labelError}
-            </p>
-          )}
-          <button type="button" onClick={handleLabelsExport} disabled={labelBusy} className={primaryButton}>
-            <FileArrowDown size={16} /> {labelBusy ? 'Generazione...' : 'Genera etichette (ZIP)'}
+          <button type="button" onClick={() => setLabelsOpen(true)} className={primaryButton}>
+            <Printer size={16} /> Scegli e stampa
           </button>
         </div>
+      )}
+      {labelsOpen && (
+        <PrintLabelsDialog
+          products={labelProductId ? products.filter((p) => p.id === labelProductId) : products}
+          shopId={shopId}
+          onClose={() => setLabelsOpen(false)}
+        />
       )}
     </div>
   );
